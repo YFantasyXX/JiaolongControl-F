@@ -7,7 +7,7 @@ namespace JiaoLongControl.Server.Core.Utils
 {
     public class InnoUpdater
     {
-        private const string RepoApiUrl = "https://api.github.com/repos/GaoXanSheng/JiaolongControl/releases/latest";
+        private const string RepoApiUrl = "https://api.github.com/repos/YFantasyXX/JiaolongControl-F/releases/latest";
         private readonly Log Logger= Log.For<InnoUpdater>();
         private readonly string _currentVersion;
 

@@ -1,5 +1,15 @@
 <h1 align="center">JiaoLongControl</h1>
 
+> **注意：这是个人自用 Fork**
+>
+> 本分支在上游基础上增加了「自适应学习风扇曲线」「多套风扇方案」与「THRM 外置散热器双向联动」，
+> 并重做了风扇曲线编辑器。完整改动清单、参数说明与已知限制见 **[FORK-NOTES.md](FORK-NOTES.md)**。
+>
+> 上游项目（原版）：https://github.com/GaoXanSheng/JiaolongControl · 作者：[GaoXanSheng](https://github.com/GaoXanSheng)
+>
+> 除 FORK-NOTES 列出的部分外，其余功能与文档均来自上游；硬件控制风险自负，请勿就本分支的问题打扰原作者。
+
+
 <p align="center">
   <strong>蛟龙 16 PRO 笔记本控制中心</strong><br>
   <em>基于 7945HX + RTX 4060 版本开发，理论兼容其他 16 PRO [2023] 版本</em>
