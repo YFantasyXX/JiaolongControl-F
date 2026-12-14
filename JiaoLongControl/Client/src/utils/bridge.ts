@@ -134,6 +134,7 @@ export interface BridgeApi {
     GetCpuFrequency(): HostBridgePromise<number>
     GetCpuVoltage(): HostBridgePromise<number>
     GetPhysicalCoreCount(): HostBridgePromise<number>
+    GetCpuPower(): HostBridgePromise<number>
     SetCPUTempWall(tw: number): HostBridgePromise<void>
   }
   Fan: {
@@ -205,6 +206,7 @@ export interface BridgeApi {
     GetGpuMemoryClock(gpuIndex?: number): HostBridgePromise<number>
     GetGpuTemperature(gpuIndex?: number): HostBridgePromise<number>
     GetGpuFanSpeed(gpuIndex?: number): HostBridgePromise<number>
+    GetGpuPower(gpuIndex?: number): HostBridgePromise<number>
     GetGpuCoreClockRange(gpuIndex?: number): HostBridgePromise<RangeInfo>
     GetGpuMemoryClockRange(gpuIndex?: number): HostBridgePromise<RangeInfo>
     LockGpuClock(freq: number, gpuIndex?: number): HostBridgePromise<void>
@@ -299,8 +301,31 @@ const raw: BridgeApi = new Proxy({} as BridgeApi, {
     (getBridge() as unknown as Record<string | symbol, unknown>)[prop] as BridgeApi[keyof BridgeApi],
 })
 
-export async function call<T>(promise: HostBridgePromise<T>): Promise<CommandResult<T>> {
-  return JSON.parse(await promise.toJson())
+/**
+ * 统一调用入口。
+ * 加超时兜底: WebView2 的异步宿主代理在极少数情况下不会 settle
+ * (宿主方法里的阻塞调用/COM 异常没被转成 reject), 前端就会永远停在 loading。
+ * 这里超时后 reject, 让调用方的 finally 一定能复位 UI。
+ */
+const CALL_TIMEOUT_MS = 15000
+
+export async function call<T>(
+  promise: HostBridgePromise<T>,
+  timeoutMs = CALL_TIMEOUT_MS,
+): Promise<CommandResult<T>> {
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(
+      () => reject(new Error(`桥调用超时（${timeoutMs}ms），宿主未响应`)),
+      timeoutMs,
+    )
+  })
+  try {
+    const json = await Promise.race([promise.toJson(), timeout])
+    return JSON.parse(json)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }
 const CACHE_TTL_MS = 1000 // 动态监控类：1 秒内复用，保证实时性
 const STATIC_TTL_MS = 30 * 1000 // 静态信息类：30S 内复用
@@ -347,6 +372,7 @@ export const CPU = {
     cached(CACHE_TTL_MS, 'CPU.GetCpuVoltage', () => call(raw.CPU.GetCpuVoltage())),
   GetPhysicalCoreCount: () =>
     cached(STATIC_TTL_MS, 'CPU.GetPhysicalCoreCount', () => call(raw.CPU.GetPhysicalCoreCount())),
+  GetCpuPower: () => cached(CACHE_TTL_MS, 'CPU.GetCpuPower', () => call(raw.CPU.GetCpuPower())),
 }
 
 export const Fan = {
@@ -446,6 +472,7 @@ export const NvidiaGpu = {
   GetGpuMemoryClock: gpuCached('GetGpuMemoryClock', CACHE_TTL_MS),
   GetGpuTemperature: gpuCached('GetGpuTemperature', CACHE_TTL_MS),
   GetGpuFanSpeed: gpuCached('GetGpuFanSpeed', CACHE_TTL_MS),
+  GetGpuPower: gpuCached('GetGpuPower', CACHE_TTL_MS),
   GetGpuCoreClockRange: gpuCached('GetGpuCoreClockRange', STATIC_TTL_MS),
   GetGpuMemoryClockRange: gpuCached('GetGpuMemoryClockRange', STATIC_TTL_MS),
   GetGpuCurveCapabilities: gpuCached('GetGpuCurveCapabilities', STATIC_TTL_MS),

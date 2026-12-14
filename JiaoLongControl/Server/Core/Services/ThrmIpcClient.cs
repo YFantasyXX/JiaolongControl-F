@@ -74,12 +74,11 @@ public sealed class ThrmIpcClient
                 pipe.Flush();
 
                 using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, true);
-                string? responseLine;
-                var deadline = DateTime.UtcNow.AddMilliseconds(ReadTimeoutMs);
 
-                while (DateTime.UtcNow < deadline &&
-                       (responseLine = ReadLineBounded(reader)) != null)
+                while (true)
                 {
+                    string? responseLine = ReadLineWithTimeout(reader, ReadTimeoutMs);
+                    if (responseLine == null) break;
                     if (responseLine.Length == 0) continue;
                     if (responseLine.Length > MaxFrameBytes) break;
 
@@ -138,16 +137,17 @@ public sealed class ThrmIpcClient
         }
     }
 
-    private static string? ReadLineBounded(StreamReader reader)
+    /// <summary>
+    /// 读一行, 带硬超时。
+    /// StreamReader.Read()/ReadLine() 在管道里没有数据时会一直阻塞,
+    /// 只在外层循环检查 deadline 是没用的 —— THRM 挂起时调用线程会被永久占住。
+    /// 这里用 ReadLineAsync + Wait(超时): 超时后由 using 关掉管道, 悬空读自行结束。
+    /// </summary>
+    private static string? ReadLineWithTimeout(StreamReader reader, int timeoutMs)
     {
-        var sb = new StringBuilder();
-        while (sb.Length <= MaxFrameBytes)
-        {
-            int ch = reader.Read();
-            if (ch < 0) return sb.Length > 0 ? sb.ToString() : null;
-            if (ch == '\n') return sb.ToString();
-            sb.Append((char)ch);
-        }
-        return sb.ToString();
+        var task = reader.ReadLineAsync();
+        if (!task.Wait(timeoutMs))
+            throw new TimeoutException("THRM 管道读取超时");
+        return task.Result;
     }
 }

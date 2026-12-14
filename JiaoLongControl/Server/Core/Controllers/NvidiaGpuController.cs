@@ -154,6 +154,21 @@ namespace JiaoLongControl.Server.Core.Controllers
             catch (Exception ex) { return new CommandResult(false, ex.Message); }
         }
 
+        /// <summary>整卡功耗 (W), NVML nvmlDeviceGetPowerUsage。</summary>
+        public CommandResult GetGpuPower(int gpuIndex = -1)
+        {
+            try
+            {
+                int index = ResolveGpuIndex(gpuIndex);
+                double watts = NvmlInterop.GetGpuPowerWatts(index);
+                return new CommandResult(true, "获取成功", Math.Round(watts, 1));
+            }
+            catch (Exception ex)
+            {
+                return new CommandResult(false, $"读取 GPU 功耗失败：{ex.Message}", 0.0);
+            }
+        }
+
         public CommandResult GetGpuFanSpeed(int gpuIndex = -1)
         {
             try

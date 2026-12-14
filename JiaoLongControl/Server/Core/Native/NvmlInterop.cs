@@ -47,6 +47,9 @@ internal static class NvmlInterop
     private static extern int nvmlDeviceGetMaxClockInfo(IntPtr device, int type, out uint clock);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr nvmlErrorString(int result);
 
     // --- 生命周期 ---
@@ -152,6 +155,14 @@ internal static class NvmlInterop
     public static int GetMaxSmClockMhz(int gpuIndex)
     {
         return (int)GetMaxClock(gpuIndex, NvmlClockSm);
+    }
+
+    /// <summary>整卡功耗 (W)。NVML 返回毫瓦, 注意 8bit 精度, 显示取一位小数无意义, 直接取整。</summary>
+    public static double GetGpuPowerWatts(int gpuIndex)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetPowerUsage(device, out uint milliwatts), "nvmlDeviceGetPowerUsage");
+        return milliwatts / 1000.0;
     }
 
     // --- 内部工具 ---

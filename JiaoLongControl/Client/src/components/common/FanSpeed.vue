@@ -4,8 +4,9 @@ import {CPU, Fan, NvidiaGpu} from '@/utils/bridge.ts'
 import {POLL_INTERVAL_FAN_SPEED} from '@/constants'
 
 /**
- * 实时趋势图: CPU/GPU 温度 + 双风扇转速, 双 Y 轴 + 图例开关 + 悬浮读数。
- * 取代原先按"轨道"分区的 10 点遥测条 —— 那种画法看不出趋势, 也读不出具体时间点。
+ * 实时趋势图: 温度 + 风扇转速 + CPU/GPU 功耗。
+ * 三条 Y 轴: 左=温度(℃), 右内=转速(RPM), 右外=功耗(W)。
+ * 全部系列共用图例开关与悬浮读数 —— 鼠标一划就能看到同一时刻的六项值。
  */
 
 const INTERVAL = POLL_INTERVAL_FAN_SPEED
@@ -15,21 +16,28 @@ const MAX_POINTS = Math.max(2, Math.round((WINDOW_SECONDS * 1000) / INTERVAL))
 const TEMP_MIN = 30
 const TEMP_MAX = 90
 const RPM_AXIS_MIN = 4000
+const POWER_AXIS_MIN = 40
+const POWER_AXIS_STEP = 10
 
 const COLOR = {
   cpuTemp: '#3B82F6',
   gpuTemp: '#F59E0B',
   cpuFan: '#10B981',
   gpuFan: '#8B5CF6',
+  cpuPower: '#F43F5E',
+  gpuPower: '#22D3EE',
 } as const
 
 type SeriesKey = keyof typeof COLOR
+type Axis = 'temp' | 'rpm' | 'power'
 
-const SERIES: { key: SeriesKey; label: string; axis: 'temp' | 'rpm'; unit: string }[] = [
+const SERIES: { key: SeriesKey; label: string; axis: Axis; unit: string }[] = [
   { key: 'cpuTemp', label: 'CPU', axis: 'temp', unit: '°C' },
   { key: 'gpuTemp', label: 'GPU', axis: 'temp', unit: '°C' },
-  { key: 'cpuFan', label: '风扇 RPM', axis: 'rpm', unit: 'RPM' },
+  { key: 'cpuFan', label: '风扇', axis: 'rpm', unit: 'RPM' },
   { key: 'gpuFan', label: 'GPU 风扇', axis: 'rpm', unit: 'RPM' },
+  { key: 'cpuPower', label: 'CPU 功耗', axis: 'power', unit: 'W' },
+  { key: 'gpuPower', label: 'GPU 功耗', axis: 'power', unit: 'W' },
 ]
 
 const visible = ref<Record<SeriesKey, boolean>>({
@@ -37,6 +45,8 @@ const visible = ref<Record<SeriesKey, boolean>>({
   gpuTemp: true,
   cpuFan: true,
   gpuFan: true,
+  cpuPower: true,
+  gpuPower: true,
 })
 
 const container = ref<HTMLElement | null>(null)
@@ -48,6 +58,8 @@ const data = ref<Record<SeriesKey, number[]>>({
   gpuTemp: [],
   cpuFan: [],
   gpuFan: [],
+  cpuPower: [],
+  gpuPower: [],
 })
 const stamps = ref<number[]>([])
 const hoverIndex = ref<number | null>(null)
@@ -56,7 +68,7 @@ let timer: number | null = null
 let running = true
 let resizeObserver: ResizeObserver | null = null
 
-const PAD = { left: 34, right: 40, top: 14, bottom: 24 }
+const PAD = { left: 34, right: 78, top: 14, bottom: 24 }
 
 const chartW = computed(() => Math.max(0, width.value - PAD.left - PAD.right))
 const chartH = computed(() => Math.max(0, height.value - PAD.top - PAD.bottom))
@@ -64,6 +76,12 @@ const chartH = computed(() => Math.max(0, height.value - PAD.top - PAD.bottom))
 const rpmMax = computed(() => {
   const peak = Math.max(...data.value.cpuFan, ...data.value.gpuFan, 0)
   return Math.max(RPM_AXIS_MIN, Math.ceil((peak * 1.15) / 1000) * 1000)
+})
+
+/** 功耗轴上限: 按峰值 ×1.15 向上取整到 10W 档, 下限 40W 免得空载时曲线贴天花板 */
+const powerMax = computed(() => {
+  const peak = Math.max(...data.value.cpuPower, ...data.value.gpuPower, 0)
+  return Math.max(POWER_AXIS_MIN, Math.ceil((peak * 1.15) / POWER_AXIS_STEP) * POWER_AXIS_STEP)
 })
 
 function xAt(i: number, len: number) {
@@ -81,8 +99,20 @@ function yRpm(v: number) {
   return PAD.top + (1 - clamped / rpmMax.value) * chartH.value
 }
 
+function yPower(v: number) {
+  const clamped = Math.min(powerMax.value, Math.max(0, v || 0))
+  return PAD.top + (1 - clamped / powerMax.value) * chartH.value
+}
+
+function axisOf(key: SeriesKey): Axis {
+  return SERIES.find((s) => s.key === key)?.axis ?? 'temp'
+}
+
 function yOf(key: SeriesKey, v: number) {
-  return SERIES.find((s) => s.key === key)?.axis === 'rpm' ? yRpm(v) : yTemp(v)
+  const axis = axisOf(key)
+  if (axis === 'rpm') return yRpm(v)
+  if (axis === 'power') return yPower(v)
+  return yTemp(v)
 }
 
 /** 折线点串: 数据不足时右对齐, 让曲线从右侧生长 */
@@ -101,16 +131,12 @@ const paths = computed(() => {
 })
 
 const latest = computed(() => {
-  const pick = (k: SeriesKey) => {
-    const arr = data.value[k]
-    return arr.length ? arr[arr.length - 1]! : 0
+  const out = {} as Record<SeriesKey, number>
+  for (const s of SERIES) {
+    const arr = data.value[s.key]
+    out[s.key] = arr.length ? arr[arr.length - 1]! : 0
   }
-  return {
-    cpuTemp: pick('cpuTemp'),
-    gpuTemp: pick('gpuTemp'),
-    cpuFan: pick('cpuFan'),
-    gpuFan: pick('gpuFan'),
-  }
+  return out
 })
 
 const tempTicks = computed(() => {
@@ -124,6 +150,14 @@ const rpmTicks = computed(() => {
   return Array.from({length: 5}, (_, i) => ({
     v: Math.round((step * i) / 100) * 100,
     y: yRpm(step * i),
+  }))
+})
+
+const powerTicks = computed(() => {
+  const step = powerMax.value / 4
+  return Array.from({length: 5}, (_, i) => ({
+    v: Math.round(step * i),
+    y: yPower(step * i),
   }))
 })
 
@@ -166,6 +200,8 @@ async function poll() {
   let gpuFan = 0
   let cpuTemp = 0
   let gpuTemp = 0
+  let cpuPower = 0
+  let gpuPower = 0
 
   try {
     const fan = await Fan.GetFanSpeed()
@@ -191,10 +227,27 @@ async function poll() {
     console.error('读取GPU温度失败:', e)
   }
 
+  try {
+    const p = await CPU.GetCpuPower()
+    if (p?.Success && p.Data !== undefined) cpuPower = Number(p.Data)
+  } catch (e) {
+    console.error('读取CPU功耗失败:', e)
+  }
+
+  try {
+    const p = await NvidiaGpu.GetGpuPower()
+    if (p?.Success && p.Data !== undefined) gpuPower = Number(p.Data)
+  } catch (e) {
+    console.error('读取GPU功耗失败:', e)
+  }
+
   push('cpuTemp', cpuTemp)
   push('gpuTemp', gpuTemp)
   push('cpuFan', cpuFan)
   push('gpuFan', gpuFan)
+  push('cpuPower', Math.round(cpuPower * 10) / 10)
+  push('gpuPower', Math.round(gpuPower * 10) / 10)
+
   stamps.value.push(Date.now())
   if (stamps.value.length > MAX_POINTS) {
     stamps.value.splice(0, stamps.value.length - MAX_POINTS)
@@ -226,14 +279,21 @@ onUnmounted(() => {
 const hoverValues = computed(() => {
   const i = hoverIndex.value
   if (i === null) return null
-  return {
-    time: fmtTime(stamps.value[i] ?? Date.now()),
-    cpuTemp: data.value.cpuTemp[i] ?? 0,
-    gpuTemp: data.value.gpuTemp[i] ?? 0,
-    cpuFan: data.value.cpuFan[i] ?? 0,
-    gpuFan: data.value.gpuFan[i] ?? 0,
-  }
+  const out = { time: fmtTime(stamps.value[i] ?? Date.now()) } as Record<string, string | number>
+  for (const s of SERIES) out[s.key] = data.value[s.key][i] ?? 0
+  return out as Record<SeriesKey, number> & { time: string }
 })
+
+/** tooltip 高度随系列数走, 加系列不用再手改 */
+const TIP_W = 172
+const TIP_H = 44 + SERIES.length * 18
+
+function fmtValue(key: SeriesKey, v: number) {
+  const unit = SERIES.find((s) => s.key === key)?.unit ?? ''
+  if (unit === 'RPM') return `${Math.round(v)} RPM`
+  if (unit === 'W') return `${v.toFixed(1)} W`
+  return `${v}°C`
+}
 </script>
 
 <template>
@@ -258,7 +318,7 @@ const hoverValues = computed(() => {
         <i class="trend-dot" :style="{ background: COLOR[s.key] }"></i>
         {{ s.label }}
         <b class="font-mono">{{ latest[s.key] }}</b>
-        <span class="text-gray-600">{{ s.unit === 'RPM' ? '' : s.unit }}</span>
+        <span class="text-gray-600">{{ s.unit }}</span>
       </button>
     </div>
 
@@ -285,11 +345,20 @@ const hoverValues = computed(() => {
           </template>
         </g>
 
-        <!-- 右轴 (转速) -->
+        <!-- 右内轴 (转速) -->
         <g>
           <template v-for="t in rpmTicks" :key="'r' + t.v">
             <text :x="width - PAD.right + 6" :y="t.y + 3" class="axis-text" text-anchor="start">
               {{ t.v }}
+            </text>
+          </template>
+        </g>
+
+        <!-- 右外轴 (功耗 W) -->
+        <g>
+          <template v-for="t in powerTicks" :key="'w' + t.v">
+            <text :x="width - 26" :y="t.y + 3" class="axis-text power-axis" text-anchor="start">
+              {{ t.v }}W
             </text>
           </template>
         </g>
@@ -308,7 +377,7 @@ const hoverValues = computed(() => {
           </text>
         </g>
 
-        <!-- 折线 -->
+        <!-- 折线: 转速虚线, 温度/功耗实线 -->
         <polyline
           v-for="s in SERIES"
           v-show="visible[s.key]"
@@ -316,7 +385,7 @@ const hoverValues = computed(() => {
           :points="paths[s.key]"
           fill="none"
           :stroke="COLOR[s.key]"
-          stroke-width="1.6"
+          :stroke-width="s.axis === 'power' ? 1.9 : 1.6"
           stroke-linejoin="round"
           stroke-linecap="round"
           :stroke-dasharray="s.axis === 'rpm' ? '5,3' : undefined"
@@ -345,41 +414,28 @@ const hoverValues = computed(() => {
           <g
             :transform="`translate(${
               xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length) > width / 2
-                ? xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length) - 172
+                ? xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length) - (TIP_W + 12)
                 : xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length) + 12
             }, ${PAD.top + 4})`"
             style="pointer-events: none"
           >
             <rect
-              width="160"
-              height="104"
+              :width="TIP_W"
+              :height="TIP_H"
               rx="8"
               style="fill: var(--color-popover-bg); stroke: color-mix(in srgb, var(--color-text-main) 8%, transparent)"
               stroke-width="1"
             />
             <text x="12" y="20" class="tip-time">{{ hoverValues.time }}</text>
-            <g transform="translate(12, 40)">
-              <circle r="3" :fill="COLOR.cpuTemp" cy="-3" />
+            <g
+              v-for="(s, i) in SERIES"
+              :key="'tip' + s.key"
+              :transform="`translate(12, ${40 + i * 18})`"
+            >
+              <circle r="3" :fill="COLOR[s.key]" cy="-3" />
               <text x="10" class="tip-text">
-                CPU <tspan class="tip-num">{{ hoverValues.cpuTemp }}°C</tspan>
-              </text>
-            </g>
-            <g transform="translate(12, 58)">
-              <circle r="3" :fill="COLOR.gpuTemp" cy="-3" />
-              <text x="10" class="tip-text">
-                GPU <tspan class="tip-num">{{ hoverValues.gpuTemp }}°C</tspan>
-              </text>
-            </g>
-            <g transform="translate(12, 76)">
-              <circle r="3" :fill="COLOR.cpuFan" cy="-3" />
-              <text x="10" class="tip-text">
-                风扇 <tspan class="tip-num">{{ hoverValues.cpuFan }} RPM</tspan>
-              </text>
-            </g>
-            <g transform="translate(12, 94)">
-              <circle r="3" :fill="COLOR.gpuFan" cy="-3" />
-              <text x="10" class="tip-text">
-                GPU 风扇 <tspan class="tip-num">{{ hoverValues.gpuFan }} RPM</tspan>
+                {{ s.label }}
+                <tspan class="tip-num">{{ fmtValue(s.key, hoverValues[s.key]) }}</tspan>
               </text>
             </g>
           </g>
@@ -417,6 +473,10 @@ svg {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   fill: color-mix(in srgb, var(--color-text-main) 38%, transparent);
   user-select: none;
+}
+
+.power-axis {
+  fill: color-mix(in srgb, #F43F5E 55%, transparent);
 }
 
 .tip-time {

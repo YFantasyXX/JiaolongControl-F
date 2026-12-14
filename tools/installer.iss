@@ -60,8 +60,10 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 
-; 升级时若程序仍在托盘运行, 交给 Restart Manager 处理
-CloseApplications=yes
+; 升级时若程序仍在托盘运行(或旧版本残留进程), 必须强制结束, 否则新版本启动会被
+; 单实例 Mutex 拦下、显示"程序已在运行中"。force 不用 Restart Manager 询问用户,
+; 直接结束占用安装文件的进程, 静默更新(自动更新)链路才不会卡住。
+CloseApplications=force
 RestartApplications=no
 
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -86,9 +88,80 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+; 去掉 skipifsilent: 自动更新是静默安装的, 装完必须由这里把新版本拉起来,
+; 否则用户会看到"更新完了但程序不见了"。
+; shellexec 必须加: JiaoLongControl.exe 的清单是 requireAdministrator,
+; 用默认的 CreateProcess 启动会直接报 "CreateProcess 失败; 错误代码 740 请求的操作需要提升";
+; ShellExecuteEx 走 runas 语义, 父进程已提权时静默成功、否则自动弹 UAC。
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; \
-    Flags: nowait postinstall skipifsilent
+    Flags: nowait postinstall shellexec
 
 [UninstallDelete]
 ; 只清理自身安装的文件, 不触碰 {app}\config (用户配置与学习数据保留)
 Type: filesandordirs; Name: "{app}\WebView2UserData"
+
+[Code]
+const
+  DriverServiceName = 'JiaoLongDriver64';
+  AppExeName        = 'JiaoLongControl.exe';
+
+{ 先优雅关闭: 程序 OnExit 会 StopService + DeleteService 卸载内核驱动, 从而释放 .sys 文件锁。
+  再强杀兜底。顺序不能反 —— 直接 force 杀进程会跳过 Dispose, 驱动残留在内核里,
+  之后覆盖 Drivers\Blding\JiaoLongDriver64.sys 就报 "DeleteFile 失败; 错误代码 5 拒绝访问"。 }
+procedure StopRunningApp;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM ' + AppExeName + ' >nul 2>&1',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(2500);
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /F /IM ' + AppExeName + ' >nul 2>&1',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+{ 驱动服务还在注册/运行状态时, .sys 被内核锁定, 必须 stop + delete 才能覆盖 }
+procedure RemoveDriverService;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{cmd}'), '/c sc stop ' + DriverServiceName + ' >nul 2>&1',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{cmd}'), '/c sc delete ' + DriverServiceName + ' >nul 2>&1',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(2000); { 等内核真正释放文件句柄 }
+end;
+
+{ 最后一道保险: 直接删掉旧的 .sys。删成功说明锁已释放, 随后 [Files] 会重新拷入新文件;
+  删不掉也不致命 —— 用户可以在覆盖失败提示里选「跳过此文件」, 驱动没改动时不影响使用。 }
+procedure TryRemoveOldSys;
+var
+  Target: string;
+  ResultCode, I: Integer;
+begin
+  Target := ExpandConstant('{app}\Drivers\Blding\JiaoLongDriver64.sys');
+  for I := 1 to 3 do
+  begin
+    if not FileExists(Target) then Exit;
+    Exec(ExpandConstant('{cmd}'), '/c del /f /q "' + Target + '" >nul 2>&1',
+         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(800);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRunningApp;
+  RemoveDriverService;
+  TryRemoveOldSys;
+  Result := '';
+end;
+
+{ 卸载同理: 驱动还在跑时 .sys 删不掉, 会留下残留文件和无法结束的卸载 }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    StopRunningApp;
+    RemoveDriverService;
+  end;
+end;

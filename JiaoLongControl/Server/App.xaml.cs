@@ -21,7 +21,9 @@ namespace JiaoLongControl.Server
             _mutex = new Mutex(true, appName, out createdNew);
             if (!createdNew)
             {
-                MessageBox.Show("程序已在运行中。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                // 已有实例: 不再弹"程序已在运行中"打断用户, 直接把那个窗口拽到前台。
+                // 旧实例在托盘时窗口句柄可能为空, 用 EnumWindows 按进程 ID 反查。
+                ActivateExistingInstance();
                 Current.Shutdown();
                 return;
             }
@@ -88,6 +90,70 @@ namespace JiaoLongControl.Server
             Cleanup();
             LogSetup.Shutdown();
             base.OnExit(e);
+        }
+
+        /// <summary>把已在运行的实例窗口恢复到前台(含托盘隐藏的情况)。失败时静默, 不打断用户。</summary>
+        private static void ActivateExistingInstance()
+        {
+            try
+            {
+                int selfPid = Environment.ProcessId;
+                foreach (var p in Process.GetProcessesByName("JiaoLongControl"))
+                {
+                    if (p.Id == selfPid) continue;
+                    IntPtr hwnd = p.MainWindowHandle;
+                    if (hwnd == IntPtr.Zero) hwnd = FindMainWindow(p.Id);
+                    if (hwnd == IntPtr.Zero) continue;
+                    ShowWindow(hwnd, SwRestore);
+                    ShowWindow(hwnd, SwShow);
+                    SetForegroundWindow(hwnd);
+                    return;
+                }
+            }
+            catch
+            {
+                // 唤醒失败无所谓: 新进程安静退出即可, 不要再弹对话框
+            }
+        }
+
+        private const int SwShow = 5;
+        private const int SwRestore = 9;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        /// <summary>按进程 ID 找它的顶层窗口。优先可见窗口; 全部隐藏(托盘)时退回第一个窗口。</summary>
+        private static IntPtr FindMainWindow(int pid)
+        {
+            IntPtr first = IntPtr.Zero;
+            IntPtr visible = IntPtr.Zero;
+            EnumWindows((hWnd, _) =>
+            {
+                GetWindowThreadProcessId(hWnd, out uint winPid);
+                if (winPid != (uint)pid) return true;
+                if (first == IntPtr.Zero) first = hWnd;
+                if (IsWindowVisible(hWnd))
+                {
+                    visible = hWnd;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return visible != IntPtr.Zero ? visible : first;
         }
 
         private void PreWarmHardwareMonitor()

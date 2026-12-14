@@ -176,15 +176,29 @@ public class AutoFanControl : IDisposable
                     double dt = TickDelta();
                     SyncAdaptiveConfig();
 
+                    // 硬保护要立刻满速, 不能走爬坡 (800 RPM/s 从 3000 到 6800 要将近 5 秒,
+                    // 过温时这 5 秒就是风险窗口)
+                    var adaptiveCfg = Bridge.Instance.Config.Fan.Adaptive;
+                    bool cpuHardLimit = adaptiveCfg.Enabled && smoothedCpuTemp >= adaptiveCfg.HardLimitTemp;
+                    bool gpuHardLimit = adaptiveCfg.Enabled && smoothedGpuTemp.HasValue &&
+                                        smoothedGpuTemp.Value >= adaptiveCfg.HardLimitTemp;
+
                     int curveCpuByte = CalculateFanSpeed(smoothedCpuTemp, FanType.CPU);
                     int appliedCpuTarget;
                     int appliedGpuTarget = -1;
+                    // 叠加学习偏移之前的"曲线目标", 供 Feed 当学习基准用。
+                    // 不能直接用单风扇曲线值: 合并/联动模式下实际施加的是两者取大,
+                    // 基准偏低会让学习值系统性偏高。
+                    int curveCpuTarget = curveCpuByte;
+                    int curveGpuTarget = -1;
 
                     if (Bridge.Instance.Config.Fan.FanCurveMerge)
                     {
                         int targetByte = smoothedGpuTemp.HasValue
                             ? Math.Max(curveCpuByte, CalculateFanSpeed(smoothedGpuTemp.Value, FanType.GPU))
                             : curveCpuByte;
+                        curveCpuTarget = targetByte;
+                        curveGpuTarget = targetByte;
                         appliedCpuTarget = ApplyAdaptive(smoothedCpuTemp, FanType.CPU, targetByte);
                         appliedGpuTarget = smoothedGpuTemp.HasValue
                             ? ApplyAdaptive(smoothedGpuTemp.Value, FanType.GPU, targetByte)
@@ -196,19 +210,20 @@ public class AutoFanControl : IDisposable
                         if (smoothedGpuTemp.HasValue)
                         {
                             int curveGpuByte = CalculateFanSpeed(smoothedGpuTemp.Value, FanType.GPU);
-                            appliedCpuTarget = ApplyAdaptive(smoothedCpuTemp, FanType.CPU,
-                                Math.Max(curveCpuByte, (int)(curveGpuByte * SharedHeatPipeSyncRatio)));
-                            appliedGpuTarget = ApplyAdaptive(smoothedGpuTemp.Value, FanType.GPU,
-                                Math.Max(curveGpuByte, (int)(curveCpuByte * SharedHeatPipeSyncRatio)));
+                            curveCpuTarget = Math.Max(curveCpuByte, (int)(curveGpuByte * SharedHeatPipeSyncRatio));
+                            curveGpuTarget = Math.Max(curveGpuByte, (int)(curveCpuByte * SharedHeatPipeSyncRatio));
+                            appliedCpuTarget = ApplyAdaptive(smoothedCpuTemp, FanType.CPU, curveCpuTarget);
+                            appliedGpuTarget = ApplyAdaptive(smoothedGpuTemp.Value, FanType.GPU, curveGpuTarget);
                         }
                     }
 
-                    int appliedCpuByte = ProcessAndApplyFanSpeed(FanType.CPU, appliedCpuTarget);
+                    int appliedCpuByte = ProcessAndApplyFanSpeed(FanType.CPU, appliedCpuTarget, dt, cpuHardLimit);
                     int appliedGpuByte = appliedGpuTarget >= 0
-                        ? ProcessAndApplyFanSpeed(FanType.GPU, appliedGpuTarget)
+                        ? ProcessAndApplyFanSpeed(FanType.GPU, appliedGpuTarget, dt, gpuHardLimit)
                         : -1;
 
-                    FeedAdaptive(dt, smoothedCpuTemp, appliedCpuByte, smoothedGpuTemp, appliedGpuByte);
+                    FeedAdaptive(dt, smoothedCpuTemp, appliedCpuByte, curveCpuTarget,
+                        smoothedGpuTemp, appliedGpuByte, curveGpuTarget);
                     PersistAdaptiveIfDue();
 
                     Task.Delay(IntervalMs, token).Wait(token);
@@ -248,24 +263,30 @@ public class AutoFanControl : IDisposable
         return state.SmoothedTemp;
     }
 
-    private int ProcessAndApplyFanSpeed(FanType type, int targetSpeedByte)
+    private int ProcessAndApplyFanSpeed(FanType type, int targetSpeedByte, double dt, bool urgent = false)
     {
         FanState state;
         lock (_states) { state = _states[type]; }
-        if (state.CurrentSpeedByte < 0)
+        if (urgent)
+        {
+            // 硬保护: 直接给到位, 跳过爬坡
+            state.CurrentSpeedByte = Math.Max(state.CurrentSpeedByte, targetSpeedByte);
+        }
+        else if (state.CurrentSpeedByte < 0)
         {
             state.CurrentSpeedByte = targetSpeedByte;
         }
         else
         {
+            // 爬坡速率是"每秒"的: 乘以本拍实际时长, 否则循环变慢时爬坡会跟着变慢
             double diff = targetSpeedByte - state.CurrentSpeedByte;
             if (diff > 0)
             {
-                state.CurrentSpeedByte += Math.Min(diff, MaxRampUpBytePerSec);
+                state.CurrentSpeedByte += Math.Min(diff, MaxRampUpBytePerSec * dt);
             }
             else if (diff < 0)
             {
-                state.CurrentSpeedByte -= Math.Min(-diff, MaxRampDownBytePerSec);
+                state.CurrentSpeedByte -= Math.Min(-diff, MaxRampDownBytePerSec * dt);
             }
         }
 
@@ -344,16 +365,17 @@ public class AutoFanControl : IDisposable
         return Math.Clamp(targetByte, MIN_FAN_BYTE, MAX_FAN_BYTE);
     }
 
-    private void FeedAdaptive(double dt, float cpuTemp, int cpuByte, float? gpuTemp, int gpuByte)
+    private void FeedAdaptive(double dt, float cpuTemp, int cpuByte, int cpuCurveByte,
+        float? gpuTemp, int gpuByte, int gpuCurveByte)
     {
         if (!Bridge.Instance.Config.Fan.Adaptive.Enabled) return;
 
         if (cpuByte >= 0)
             _adaptiveCpu.Feed(dt, cpuTemp, cpuByte * (double)RPM_UNIT_DIVISOR,
-                CalculateFanSpeed(cpuTemp, FanType.CPU) * (double)RPM_UNIT_DIVISOR);
+                cpuCurveByte * (double)RPM_UNIT_DIVISOR);
         if (gpuTemp.HasValue && gpuByte >= 0)
             _adaptiveGpu.Feed(dt, gpuTemp.Value, gpuByte * (double)RPM_UNIT_DIVISOR,
-                CalculateFanSpeed(gpuTemp.Value, FanType.GPU) * (double)RPM_UNIT_DIVISOR);
+                gpuCurveByte * (double)RPM_UNIT_DIVISOR);
     }
 
     private void PersistAdaptiveIfDue()

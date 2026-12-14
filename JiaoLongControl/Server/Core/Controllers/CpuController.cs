@@ -64,5 +64,21 @@ namespace JiaoLongControl.Server.Core.Controllers
             var cpu = HardwareMonitorService.ReadCpuInfo();
             return new CommandResult(true, "获取成功", cpu.Cores);
         }
+
+        /// <summary>CPU 封装功耗 (W), 来自 LibreHardwareMonitor 的 Package Power 传感器。</summary>
+        public CommandResult GetCpuPower()
+        {
+            try
+            {
+                var cpu = HardwareMonitorService.ReadCpu();
+                if (cpu.PackagePower <= 0)
+                    return new CommandResult(false, "CPU 功耗传感器不可用", 0.0);
+                return new CommandResult(true, "获取成功", Math.Round(cpu.PackagePower, 1));
+            }
+            catch (Exception ex)
+            {
+                return new CommandResult(false, $"读取 CPU 功耗失败：{ex.Message}", 0.0);
+            }
+        }
     }
 }

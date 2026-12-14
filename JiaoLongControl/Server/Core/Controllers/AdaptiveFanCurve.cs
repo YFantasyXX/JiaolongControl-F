@@ -65,7 +65,15 @@ public sealed class AdaptiveFanCurve
     private const double MaxStepDownRpm = 70.0;        // 单次下调上限 (降噪要慢)
     private const double BandHysteresisC = 1.0;        // 目标带边界迟滞, 防止边界抖动反复学习
 
-    private const int MinSamplesForOutput = 2;         // 样本不足不输出修正
+    // 热惯性比控制周期大一个数量级: 加转后温度要 15~30s 才响应完。
+    // 若每 4s 就再加一拍, 温度还没动就已经连加 5 次, 必然冲过目标带再慢慢回落 ——
+    // 这是自适应曲线最容易出现的"过冲+振荡", 靠静默期而不是靠调小步长来治。
+    private const double UpSettleSeconds = 20.0;       // 轻微过热: 等 20s 看热响应
+    private const double UpSettleUrgentSeconds = 8.0;  // 明显过热 (err≥5℃): 8s 就可再补
+    private const double UrgentErrC = 5.0;
+    private const double DownSettleSeconds = 12.0;     // 降温同理, 但要更快收敛所以静默期短一些
+
+    private const int MinSamplesForOutput = 1;         // 学过 1 次即参与输出 (派生箱 Samples=0 仍不输出)
     private const double DerivedBinStepRpm = 30.0;     // 邻箱派生值: 每 2℃ 约 30 RPM 的斜率
     private const double MaxBinSlopeRpm = 500.0;       // 相邻已学箱的最大转速差, 防止曲线长锯齿
     private const double MaxUsefulDistanceC = 10.0;    // 单侧外推的最大可信距离
@@ -89,16 +97,22 @@ public sealed class AdaptiveFanCurve
     private readonly int[] _samples = new int[BinCount];
     private readonly double[] _probeBlockUntil = new double[BinCount];
     private readonly int[] _probePenalty = new int[BinCount];
+    /// <summary>每个分箱各自的上次试探时刻: 用单一时间戳会让温度在几箱之间游走时探测速率被摊薄</summary>
+    private readonly double[] _lastProbeAt = new double[BinCount];
     private readonly Queue<(double T, double Temp)> _window = new();
+
+    private string _configKey = "";
 
     private double _now;
     private double _steadySince = -1;
     private double _lastLearnAt = double.NegativeInfinity;
-    private double _lastProbeAt = double.NegativeInfinity;
+    private double _lastUpAt = double.NegativeInfinity;
+    private double _lastDownAt = double.NegativeInfinity;
 
     public AdaptiveFanCurve()
     {
         Array.Fill(_requiredRpm, double.NaN);
+        Array.Fill(_lastProbeAt, double.NegativeInfinity);
     }
 
     public bool Enabled { get; private set; }
@@ -126,6 +140,17 @@ public sealed class AdaptiveFanCurve
             _gainDown = Math.Max(1, gainDown);
             _probeStep = Math.Max(5, probeStep);
             _probeInterval = Math.Max(10, probeInterval);
+
+            // 目标带/倾向/增益变了, 就重新给试探机会: 否则 _probePenalty 一路累积到上限后,
+            // 用户把"偏静音"改成"偏散热"也不会再有新的试探降噪, 曲线看起来像死掉了。
+            string key = $"{enabled}|{TargetLow:F1}|{TargetHigh:F1}|{MaxOffsetRpm:F0}|" +
+                         $"{HardLimitTemp:F1}|{_gainUp:F0}|{_gainDown:F0}|{_probeStep:F0}|{_probeInterval:F0}";
+            if (key != _configKey)
+            {
+                _configKey = key;
+                Array.Clear(_probePenalty, 0, _probePenalty.Length);
+                Array.Fill(_lastProbeAt, double.NegativeInfinity);
+            }
         }
     }
 
@@ -193,24 +218,30 @@ public sealed class AdaptiveFanCurve
             {
                 if (appliedRpm >= MaxOutputRpm - 1) return;   // 已满速, 再学无意义
                 double err = Math.Min(temp - TargetHigh, 10.0);
+                // 上一次加转的热响应还没走完就别再加 —— 否则一路加到过冲
+                double settle = err >= UrgentErrC ? UpSettleUrgentSeconds : UpSettleSeconds;
+                if (_now - _lastUpAt < settle) return;
                 delta = Math.Min(MaxStepUpRpm, _gainUp * err);
                 _probeBlockUntil[idx] = _now + ProbeBlockSeconds;
+                _lastUpAt = _now;
             }
             else if (temp < TargetLow - BandHysteresisC)
             {
                 if (appliedRpm <= MinOutputRpm + 1) return;   // 已最低速
+                if (_now - _lastDownAt < DownSettleSeconds) return;
                 double err = Math.Min(TargetLow - temp, 8.0);
                 delta = -Math.Min(MaxStepDownRpm, _gainDown * err);
+                _lastDownAt = _now;
             }
             else
             {
                 // 带内: 低频试探性微降, 逼近守住目标带的最低转速 (降噪)
-                if (_now - _lastProbeAt < _probeInterval) return;
+                if (_now - _lastProbeAt[idx] < _probeInterval) return;
                 if (_now < _probeBlockUntil[idx]) return;
                 if (appliedRpm <= MinOutputRpm + 1) return;
                 if (_probePenalty[idx] >= ProbeMaxPenalty) return;   // 该点已反复顶到上限, 停止试探
                 delta = -_probeStep / (1 + _probePenalty[idx]);
-                _lastProbeAt = _now;
+                _lastProbeAt[idx] = _now;
             }
 
             _lastLearnAt = _now;
@@ -259,11 +290,13 @@ public sealed class AdaptiveFanCurve
             Array.Clear(_samples, 0, _samples.Length);
             Array.Clear(_probeBlockUntil, 0, _probeBlockUntil.Length);
             Array.Clear(_probePenalty, 0, _probePenalty.Length);
+            Array.Fill(_lastProbeAt, double.NegativeInfinity);
             _window.Clear();
             _now = 0;
             _steadySince = -1;
             _lastLearnAt = double.NegativeInfinity;
-            _lastProbeAt = double.NegativeInfinity;
+            _lastUpAt = double.NegativeInfinity;
+            _lastDownAt = double.NegativeInfinity;
             LastUpdateUtc = DateTime.MinValue;
             CurrentOffsetRpm = 0;
         }
@@ -298,6 +331,17 @@ public sealed class AdaptiveFanCurve
                 int idx = ToIndex(bin.Temp);
                 if (idx < 0) continue;
                 if (bin.Rpm <= 0) continue;
+
+                // Samples=0 的是"派生箱" (只为插值连续, 由邻箱推算出来的)。
+                // 旧实现把它 clamp 到 1, 重启后派生值被当成真实学过的样本:
+                // 已学箱数虚高、邻箱不再随学习更新、曲线被固化成推算值。必须保持 0。
+                if (bin.Samples <= 0)
+                {
+                    if (_samples[idx] == 0)
+                        _requiredRpm[idx] = Math.Clamp(bin.Rpm, MinOutputRpm, MaxOutputRpm);
+                    continue;
+                }
+
                 _requiredRpm[idx] = Math.Clamp(bin.Rpm, MinOutputRpm, MaxOutputRpm);
                 _samples[idx] = Math.Clamp(bin.Samples, 1, 9999);
             }

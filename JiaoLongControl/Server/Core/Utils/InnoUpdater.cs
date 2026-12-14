@@ -39,7 +39,7 @@ namespace JiaoLongControl.Server.Core.Utils
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
                 client.Timeout = TimeSpan.FromSeconds(20);
 
-                string jsonResponse = await client.GetStringAsync(RepoApiUrl);
+                string jsonResponse = await client.GetStringAsync(RepoApiUrl).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(jsonResponse);
                 var root = doc.RootElement;
 
@@ -166,19 +166,38 @@ namespace JiaoLongControl.Server.Core.Utils
         {
             try
             {
-                var startInfo = new ProcessStartInfo
+                if (silent)
                 {
-                    FileName = filePath,
-                    Arguments = silent ? "/SILENT /SUPPRESSMSGBOXES /NORESTART" : "",
-                    UseShellExecute = true,
-                    Verb = "runas"
-                };
+                    // 静默更新: 交给一个独立 cmd 先等本进程真正退出, 再跑安装包。
+                    // 直接 Process.Start 后马上 Shutdown 会有竞态 —— 安装包启动时旧进程
+                    // 可能还持有单实例 Mutex, 导致新版本启动时被拦下("程序已在运行中")。
+                    // /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS 再兜一层, 强杀残留进程。
+                    // 安装完成后由安装包 [Run] 段自动拉起新版本, 这里不自己启动。
+                    string args =
+                        $"/c ping 127.0.0.1 -n 3 >nul & \"{filePath}\" " +
+                        "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS";
 
-                Process.Start(startInfo);
-                Application.Current.Dispatcher.Invoke(() =>
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = args,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                }
+                else
                 {
-                    Application.Current.Shutdown();
-                });
+                    // 手动安装: 打开中文向导, 用户自己点下一步
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = filePath,
+                        UseShellExecute = true,
+                        Verb = "runas"
+                    });
+                }
+
+                Application.Current.Dispatcher.Invoke(() => Application.Current.Shutdown());
             }
             catch (Exception ex)
             {

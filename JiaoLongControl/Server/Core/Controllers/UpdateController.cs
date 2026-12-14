@@ -44,7 +44,10 @@ namespace JiaoLongControl.Server.Core.Controllers
         {
             try
             {
-                var info = InnoUpdater.FetchLatestAsync().GetAwaiter().GetResult();
+                // must run off the UI thread: bridge 调用发生在 UI 线程上,
+                // 直接在 UI 线程 GetResult() 等一个还带着 SynchronizationContext 的 await,
+                // 就是标准死锁 —— 界面会卡住直到 20s 超时。
+                var info = Task.Run(() => InnoUpdater.FetchLatestAsync()).GetAwaiter().GetResult();
                 if (info == null)
                 {
                     return new CommandResult(true, "无法获取更新信息 (网络或 Release 附件缺失)", new
@@ -132,14 +135,20 @@ namespace JiaoLongControl.Server.Core.Controllers
                 if (info.Length < 1024 * 1024)
                     throw new InvalidOperationException("安装包体积异常, 可能下载被拦截");
 
-                var psi = new ProcessStartInfo
+                // 用独立 cmd 先等本进程退出再跑安装包: 直接 Start 后马上 Shutdown 有竞态,
+                // 安装包启动时旧进程可能仍在, 装完自动拉起的新版本会被单实例 Mutex 拦下
+                // (表现为"程序已在运行中"且看不到新版本)。装完由安装包 [Run] 段自动启动。
+                string args =
+                    $"/c ping 127.0.0.1 -n 3 >nul & \"{file}\" " +
+                    "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS";
+                Process.Start(new ProcessStartInfo
                 {
-                    FileName = file,
-                    Arguments = "/SILENT /SUPPRESSMSGBOXES /NORESTART",
-                    UseShellExecute = true,
-                    Verb = "runas",
-                };
-                Process.Start(psi);
+                    FileName = "cmd.exe",
+                    Arguments = args,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                });
 
                 // 让安装包接管文件替换, 本进程必须退出
                 Application.Current?.Dispatcher.Invoke(() => Application.Current.Shutdown());
