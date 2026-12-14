@@ -297,6 +297,18 @@ export function useFanCurveEditor() {
     return sorted
   }
 
+  // ===== 风扇曲线合并 (通用设置页的 Fan.FanCurveMerge) =====
+  // 开启后后端取 CPU/GPU 两条曲线中较高的转速, 同时驱动两个风扇; 单独调低一条不会降噪
+  const fanCurveMerge = computed({
+    get: () => !!configStore.config?.Fan?.FanCurveMerge,
+    set: (val: boolean) => {
+      const fan = configStore.config?.Fan
+      if (!fan) return
+      fan.FanCurveMerge = val
+      configStore.debouncedSave()
+    },
+  })
+
   // ===== 自适应学习优化 =====
   const adaptiveState = ref<AdaptiveFanStatusType | null>(null)
   const adaptiveLoading = ref(false)
@@ -903,6 +915,7 @@ export function useFanCurveEditor() {
     onEditConfirm,
     adaptiveConfig,
     adaptiveForm,
+    fanCurveMerge,
     adaptiveEnabled,
     onAdaptiveFieldChange,
     adaptiveBand,

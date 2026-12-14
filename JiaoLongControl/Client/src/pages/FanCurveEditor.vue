@@ -50,6 +50,19 @@
         <button class="save-btn" @click="handleSaveProfile">✓ 保存</button>
       </div>
 
+      <!-- 风扇曲线合并提示: 通用设置里开了合并后, 两个风扇按较高转速统一驱动 -->
+      <div v-if="fanCurveMerge" class="merge-banner">
+        <span class="merge-badge">合并中</span>
+        <div class="merge-text">
+          <b>风扇曲线合并已开启</b>
+          <span>
+            CPU 与 GPU 两条曲线都会被参考，取较高的一条同时驱动两个风扇。
+            所以只把某一条调低不会降噪，调高则两边一起变快。
+          </span>
+        </div>
+        <button class="merge-btn" @click="fanCurveMerge = false">关闭合并</button>
+      </div>
+
       <a-card class="fan-curve-card" :bordered="false" @click="closeMenu">
         <div class="header-info">
           <!-- 左侧：CPU/GPU 切换及移除设置 -->
@@ -103,6 +116,9 @@
           <span class="legend-item">
             <i class="legend-swatch legend-now"></i>
             当前温度
+          </span>
+          <span v-if="fanCurveMerge" class="legend-item legend-warn">
+            ⚠ 合并中：本曲线只参与「取较高转速」，不会单独驱动
           </span>
         </div>
         <div ref="containerRef" class="svg-container">
@@ -780,6 +796,7 @@ const {
   openEditModal,
   onEditConfirm,
   adaptiveForm,
+  fanCurveMerge,
   adaptiveEnabled,
   adaptiveBand,
   adaptiveLearnedPoints,
@@ -928,6 +945,63 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   }
 }
 
+/* 风扇曲线合并提示条 */
+.merge-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.12), rgba(245, 158, 11, 0.04));
+
+  .merge-badge {
+    flex: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #1b1200;
+    background: #f59e0b;
+  }
+
+  .merge-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+    line-height: 1.55;
+    color: color-mix(in srgb, var(--color-text-main) 62%, transparent);
+
+    b {
+      font-size: 12px;
+      font-weight: 600;
+      color: #fbbf24;
+    }
+  }
+
+  .merge-btn {
+    margin-left: auto;
+    flex: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--color-text-main) 75%, transparent);
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--color-text-main) 14%, transparent);
+    background: transparent;
+    transition: all 0.15s ease;
+
+    &:hover {
+      color: #fbbf24;
+      border-color: rgba(245, 158, 11, 0.5);
+      background: rgba(245, 158, 11, 0.1);
+    }
+  }
+}
+
 /* 曲线图例 */
 .chart-legend {
   display: flex;
@@ -942,6 +1016,11 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+  }
+
+  .legend-warn {
+    color: #fbbf24;
+    font-weight: 600;
   }
 
   .legend-swatch {
