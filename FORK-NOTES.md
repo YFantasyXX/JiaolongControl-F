@@ -135,7 +135,32 @@
 5. 观察图上的橙色虚线是否逐渐偏离蓝线，面板底部显示已学箱数 / 成熟度 / 当前修正
 6. 学偏了点「重置学习」，立刻回到原始曲线
 
-## 六、致谢
+## 六、发布方式（两个包）
+
+发版时执行：
+
+```powershell
+# 只打包（发布目录已是最新）
+./tools/pack-release.ps1
+# 先编译再打包（本地没装 SDK 时用工作区里那份）
+./tools/pack-release.ps1 -Build -DotnetRoot ../tools/dotnet8
+```
+
+产物在 `dist/`：
+
+| 包 | 内容 | 用途 |
+|---|---|---|
+| `JiaoLongControl-v{版本}-full.zip` | publish 全量（含 `runtimes/`、全部依赖 DLL） | 首次安装、换机、跨版本升级 |
+| `JiaoLongControl-v{版本}-update.zip` | 排除 `config/`、`runtimes/`、`*.pdb`、`*.xml`、`*.log` | 覆盖到旧版本目录，**不会动你的配置与学习数据** |
+| `SHA256SUMS-v{版本}.txt` | 两个包的 SHA256 与体积 | 校验下载完整性 |
+
+约定：**update 包永远不含 `config/`**，所以解压覆盖不会覆盖 `config.yaml` 和 `adaptive-fan.json`。
+如果覆盖后启动报缺 DLL（跨 .NET 版本升级会出现），改用 full 包即可。
+
+注意：本项目的自动更新（`InnoUpdater`）只识别 Release 附件里的 `*_Setup.exe`，
+两个 zip 不会被自动更新拉取。要么手动下载覆盖，要么另行提供 Inno Setup 安装包。
+
+## 七、致谢
 
 - 上游作者 [GaoXanSheng](https://github.com/GaoXanSheng) 提供了完整的项目骨架、EC 访问层与前端界面
 - [THRM](https://github.com/TIANLI0/THRM)（作者 TIANLI0）提供了本地 IPC 接口
