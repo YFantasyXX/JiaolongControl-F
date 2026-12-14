@@ -39,6 +39,12 @@ namespace JiaoLongControl.Server.Core.Controllers
             }
         }
 
+        /// <summary>本地版本号 (不联网, 供设置页直接展示)</summary>
+        public CommandResult Version()
+        {
+            return new CommandResult(true, "获取成功", CurrentVersion);
+        }
+
         /// <summary>检查是否有新版本 (同步封装, 供 bridge 调用)</summary>
         public CommandResult Check()
         {

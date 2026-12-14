@@ -92,7 +92,15 @@ namespace JiaoLongControl.Server
             base.OnExit(e);
         }
 
-        /// <summary>把已在运行的实例窗口恢复到前台(含托盘隐藏的情况)。失败时静默, 不打断用户。</summary>
+        /// <summary>
+        /// 把已在运行的实例窗口拉到前台。
+        ///
+        /// 只处理「本来就可见」的主窗口, 绝不 ShowWindow 硬拽隐藏窗口:
+        /// WPF + 托盘图标会创建若干 0 尺寸/极小的辅助窗口 (NotifyIcon 的消息窗口、
+        /// WebView2 的宿主窗口等), 一旦被 ShowWindow(SW_SHOW) 显示出来,
+        /// 屏幕上就会出现一个既不能关也不响应的小白条, 还会抢走焦点让主界面点不动。
+        /// 找不到合适窗口就直接静默退出, 宁可没有反馈也不要在别人屏幕上乱画东西。
+        /// </summary>
         private static void ActivateExistingInstance()
         {
             try
@@ -101,11 +109,13 @@ namespace JiaoLongControl.Server
                 foreach (var p in Process.GetProcessesByName("JiaoLongControl"))
                 {
                     if (p.Id == selfPid) continue;
+
                     IntPtr hwnd = p.MainWindowHandle;
-                    if (hwnd == IntPtr.Zero) hwnd = FindMainWindow(p.Id);
-                    if (hwnd == IntPtr.Zero) continue;
-                    ShowWindow(hwnd, SwRestore);
-                    ShowWindow(hwnd, SwShow);
+                    if (hwnd == IntPtr.Zero) continue;      // 主窗口隐藏到托盘: 不去猜句柄
+                    if (!IsWindowVisible(hwnd)) continue;   // 隐藏窗口不硬显示
+                    if (!IsRealWindow(hwnd)) continue;      // 尺寸异常的辅助窗口一律跳过
+
+                    if (IsIconic(hwnd)) ShowWindow(hwnd, SwRestore);
                     SetForegroundWindow(hwnd);
                     return;
                 }
@@ -116,7 +126,19 @@ namespace JiaoLongControl.Server
             }
         }
 
-        private const int SwShow = 5;
+        /// <summary>窗口要有正常尺寸才算主窗口, 过滤掉 0×0 / 几十像素的辅助窗口</summary>
+        private static bool IsRealWindow(IntPtr hWnd)
+        {
+            if (!GetWindowRect(hWnd, out Rect rect)) return false;
+            return rect.Right - rect.Left >= 400 && rect.Bottom - rect.Top >= 300;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct Rect
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
         private const int SwRestore = 9;
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -125,36 +147,14 @@ namespace JiaoLongControl.Server
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr hWnd);
 
-        /// <summary>按进程 ID 找它的顶层窗口。优先可见窗口; 全部隐藏(托盘)时退回第一个窗口。</summary>
-        private static IntPtr FindMainWindow(int pid)
-        {
-            IntPtr first = IntPtr.Zero;
-            IntPtr visible = IntPtr.Zero;
-            EnumWindows((hWnd, _) =>
-            {
-                GetWindowThreadProcessId(hWnd, out uint winPid);
-                if (winPid != (uint)pid) return true;
-                if (first == IntPtr.Zero) first = hWnd;
-                if (IsWindowVisible(hWnd))
-                {
-                    visible = hWnd;
-                    return false;
-                }
-                return true;
-            }, IntPtr.Zero);
-            return visible != IntPtr.Zero ? visible : first;
-        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
 
         private void PreWarmHardwareMonitor()
         {

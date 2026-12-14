@@ -1,14 +1,27 @@
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed, onMounted, ref} from 'vue'
 import SettingToggle from '@/components/common/SettingToggle.vue'
 import PawnIODriverMode from './Settings/components/PawnIODriverMode.vue'
 import SoftwareUpdate from './Settings/components/SoftwareUpdate.vue'
 import ThemeSetting from './Settings/components/ThemeSetting.vue'
 import BootAutoStart from './Settings/components/BootAutoStart.vue'
 import {useConfigStore} from '@/stores/config'
+import {Update} from '@/utils/bridge'
 import type {JiaoLongConfigType} from '@/types/config'
 
 const configStore = useConfigStore()
+
+// 本地版本号: 直接问宿主, 不依赖网络, 断网也能看到自己在跑哪一版
+const version = ref('')
+
+onMounted(async () => {
+  try {
+    const res = await Update.Version()
+    if (res.Success && typeof res.Data === 'string') version.value = res.Data
+  } catch {
+    /* 取不到就不显示, 不打扰用户 */
+  }
+})
 
 // 布尔开关卡片配置: title/description + config JSON 路径, 由 SettingToggle 统一渲染
 // visibleWhen 返回 false 时该卡片不渲染
@@ -69,11 +82,20 @@ const visibleCards = computed(() => {
 <template>
   <div class="p-6 h-full overflow-y-auto space-y-5 text-ink no-scrollbar pb-20">
     <!-- Header -->
-    <div class="max-w-[1000px] mx-auto">
-      <h1 class="text-2xl font-bold tracking-wider">系统设置</h1>
-      <p class="text-[13px] text-gray-500 mt-1.5">
-        管理 JiaoLongControl 的全局参数、自启动行为及显示偏好。
-      </p>
+    <div class="max-w-[1000px] mx-auto flex items-start justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-wider">系统设置</h1>
+        <p class="text-[13px] text-gray-500 mt-1.5">
+          管理 JiaoLongControl 的全局参数、自启动行为及显示偏好。
+        </p>
+      </div>
+      <span
+        v-if="version"
+        class="mt-1 shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono text-gray-400 border border-ink/10 bg-ink/[0.02]"
+        title="当前运行版本 · 前三位跟随上游，第四位是本分支修订号"
+      >
+        JiaoLong Control-F v{{ version }}
+      </span>
     </div>
 
     <!-- Setting Grid: TransitionGroup 驱动 visibleWhen 卡片 (如 SMU 分核降压模式) 的弹出/收起动画 -->

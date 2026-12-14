@@ -200,9 +200,10 @@ public class AutoFanControl : IDisposable
                         curveCpuTarget = targetByte;
                         curveGpuTarget = targetByte;
                         appliedCpuTarget = ApplyAdaptive(smoothedCpuTemp, FanType.CPU, targetByte);
-                        appliedGpuTarget = smoothedGpuTemp.HasValue
-                            ? ApplyAdaptive(smoothedGpuTemp.Value, FanType.GPU, targetByte)
-                            : targetByte;
+                        // 合并的意义就是"两个风扇一起转": 目标值必须完全相同。
+                        // 若 GPU 再按自己温度单独叠加学习偏移, 两个风扇会各转各的,
+                        // 用户看到的仍是两个不同转速, 等于没合并。
+                        appliedGpuTarget = smoothedGpuTemp.HasValue ? appliedCpuTarget : targetByte;
                     }
                     else
                     {

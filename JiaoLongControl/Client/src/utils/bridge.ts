@@ -186,6 +186,7 @@ export interface BridgeApi {
     PullFromThrm(): HostBridgePromise<void>
   }
   Update: {
+    Version(): HostBridgePromise<string>
     Check(): HostBridgePromise<UpdateCheckInfo>
     Install(useMirror?: boolean): HostBridgePromise<void>
   }
@@ -430,6 +431,7 @@ export const ThrmLink = {
 }
 
 export const Update = {
+  Version: () => call(raw.Update.Version()),
   Check: () => call(raw.Update.Check()),
   Install: (useMirror = false) => call(raw.Update.Install(useMirror)),
 }
