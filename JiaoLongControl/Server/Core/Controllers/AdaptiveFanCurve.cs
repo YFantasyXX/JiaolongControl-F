@@ -66,6 +66,8 @@ public sealed class AdaptiveFanCurve
     private const double BandHysteresisC = 1.0;        // 目标带边界迟滞, 防止边界抖动反复学习
 
     private const int MinSamplesForOutput = 2;         // 样本不足不输出修正
+    private const double DerivedBinStepRpm = 30.0;     // 邻箱派生值: 每 2℃ 约 30 RPM 的斜率
+    private const double MaxBinSlopeRpm = 500.0;       // 相邻已学箱的最大转速差, 防止曲线长锯齿
     private const double MaxUsefulDistanceC = 10.0;    // 单侧外推的最大可信距离
     private const int ConfidenceFullSamples = 20;
 
@@ -113,22 +115,31 @@ public sealed class AdaptiveFanCurve
         double probeInterval = ProbeIntervalSecondsDefault)
     {
         if (targetHigh < targetLow + 2) targetHigh = targetLow + 2;
-        Enabled = enabled;
-        TargetLow = targetLow;
-        TargetHigh = targetHigh;
-        MaxOffsetRpm = Math.Max(0, maxOffsetRpm);
-        HardLimitTemp = hardLimitTemp;
-        _gainUp = Math.Max(1, gainUp);
-        _gainDown = Math.Max(1, gainDown);
-        _probeStep = Math.Max(5, probeStep);
-        _probeInterval = Math.Max(10, probeInterval);
+        lock (_gate)
+        {
+            Enabled = enabled;
+            TargetLow = targetLow;
+            TargetHigh = targetHigh;
+            MaxOffsetRpm = Math.Max(0, maxOffsetRpm);
+            HardLimitTemp = hardLimitTemp;
+            _gainUp = Math.Max(1, gainUp);
+            _gainDown = Math.Max(1, gainDown);
+            _probeStep = Math.Max(5, probeStep);
+            _probeInterval = Math.Max(10, probeInterval);
+        }
     }
 
-    /// <summary>每控制周期调用一次: 采样 + 稳态判定 + 学习</summary>
-    public void Feed(double dtSeconds, double temp, double appliedRpm)
+    /// <summary>
+    /// 每控制周期调用一次: 采样 + 稳态判定 + 学习。
+    /// <paramref name="appliedRpm"/> 是实际写入风扇的转速 (含学习偏移), 仅用于"已满速/已最低速"判断;
+    /// <paramref name="curveRpm"/> 是该温度下的原始曲线值, 作为学习值的起点 ——
+    /// 用实际转速当起点会让学习值包含自己产生的偏移, 形成"越加越高"的正反馈, 必须用曲线值。
+    /// </summary>
+    public void Feed(double dtSeconds, double temp, double appliedRpm, double curveRpm = 0)
     {
         if (double.IsNaN(temp) || temp <= 0 || temp >= 150) return;
         if (double.IsNaN(appliedRpm) || appliedRpm <= 0) appliedRpm = MinOutputRpm;
+        if (double.IsNaN(curveRpm) || curveRpm <= 0) curveRpm = appliedRpm;
 
         lock (_gate)
         {
@@ -140,6 +151,7 @@ public sealed class AdaptiveFanCurve
 
             if (!Enabled)
             {
+                _window.Clear();   // 关闭期间的温度不参与判稳, 否则重开瞬间会拿旧样本"秒判稳态"
                 _steadySince = -1;
                 return;
             }
@@ -202,7 +214,7 @@ public sealed class AdaptiveFanCurve
             }
 
             _lastLearnAt = _now;
-            ApplyDelta(idx, appliedRpm, delta);
+            ApplyDelta(idx, curveRpm, delta);
             LastUpdateUtc = DateTime.UtcNow;
         }
     }
@@ -320,9 +332,14 @@ public sealed class AdaptiveFanCurve
             for (int i = 0; i < BinCount; i++)
             {
                 if (double.IsNaN(_requiredRpm[i])) continue;
-                learned++;
-                total += _samples[i];
-                mature += Math.Min(_samples[i], ConfidenceFullSamples);
+                // Bins 里同时包含"派生箱"(Samples=0, 只为插值连续), 供前端画曲线用;
+                // 但已学箱数/成熟度只统计真正采样过的箱, 否则会虚高
+                if (_samples[i] > 0)
+                {
+                    learned++;
+                    total += _samples[i];
+                    mature += Math.Min(_samples[i], ConfidenceFullSamples);
+                }
                 state.Bins.Add(new LearnedBin
                 {
                     Temp = (int)Math.Round(BinCenter(i)),
@@ -340,25 +357,52 @@ public sealed class AdaptiveFanCurve
         return state;
     }
 
-    private void ApplyDelta(int idx, double appliedRpm, double delta)
+    private void ApplyDelta(int idx, double curveRpm, double delta)
     {
         if (delta > 0) _probePenalty[idx] = Math.Min(_probePenalty[idx] + 1, 99);
 
-        double baseRpm = double.IsNaN(_requiredRpm[idx]) ? appliedRpm : _requiredRpm[idx];
+        // 首次学习该箱时以曲线值为起点 (而不是已经带上自身偏移的实际转速)
+        double baseRpm = double.IsNaN(_requiredRpm[idx]) ? curveRpm : _requiredRpm[idx];
         _requiredRpm[idx] = Math.Clamp(baseRpm + delta, MinOutputRpm, MaxOutputRpm);
         _samples[idx] = Math.Min(_samples[idx] + 1, 9999);
 
-        // 向相邻已学习分箱传播一半, 让学习结果在温度轴上平滑过渡 (不凭空初始化邻近分箱)
-        double half = delta * 0.5;
-        if (idx > 0 && !double.IsNaN(_requiredRpm[idx - 1]))
-            _requiredRpm[idx - 1] = Math.Clamp(_requiredRpm[idx - 1] + half, MinOutputRpm, MaxOutputRpm);
-        if (idx < BinCount - 1 && !double.IsNaN(_requiredRpm[idx + 1]))
-            _requiredRpm[idx + 1] = Math.Clamp(_requiredRpm[idx + 1] + half, MinOutputRpm, MaxOutputRpm);
+        // 斜率约束: 相隔 2℃ 的两个已学箱不该差出几百上千转, 否则插值会画出锯齿,
+        // 也会让控制环在相邻温度间来回蹦。约束上下界取两侧已学邻箱的交集。
+        double lower = MinOutputRpm, upper = MaxOutputRpm;
+        if (idx > 0 && _samples[idx - 1] > 0)
+        {
+            lower = Math.Max(lower, _requiredRpm[idx - 1] - MaxBinSlopeRpm);
+            upper = Math.Min(upper, _requiredRpm[idx - 1] + MaxBinSlopeRpm);
+        }
+        if (idx < BinCount - 1 && _samples[idx + 1] > 0)
+        {
+            lower = Math.Max(lower, _requiredRpm[idx + 1] - MaxBinSlopeRpm);
+            upper = Math.Min(upper, _requiredRpm[idx + 1] + MaxBinSlopeRpm);
+        }
+        // 两侧邻箱本身矛盾时 (lower > upper) 不做夹逼, 否则 Math.Clamp 会抛异常
+        if (lower <= upper)
+            _requiredRpm[idx] = Math.Clamp(_requiredRpm[idx], lower, upper);
 
-        // 局部单调化: 温度更高的分箱不应比更低的更省转速 (否则插值会给出矛盾的曲线)
-        if (idx > 0 && !double.IsNaN(_requiredRpm[idx - 1]))
+        // 邻箱仅在"未学"时按曲线斜率补一个派生值, 目的只是让插值在温度轴上连续:
+        // 不写样本数 (不参与独立输出), 也绝不推动已经学过的邻箱 ——
+        // 否则每次学习都往邻箱加减一半, 邻箱会被反复带跑偏, 曲线越学越歪。
+        if (idx > 0 && double.IsNaN(_requiredRpm[idx - 1]))
+        {
+            _requiredRpm[idx - 1] = Math.Clamp(_requiredRpm[idx] - DerivedBinStepRpm,
+                MinOutputRpm, MaxOutputRpm);
+            _samples[idx - 1] = 0;
+        }
+        if (idx < BinCount - 1 && double.IsNaN(_requiredRpm[idx + 1]))
+        {
+            _requiredRpm[idx + 1] = Math.Clamp(_requiredRpm[idx] + DerivedBinStepRpm,
+                MinOutputRpm, MaxOutputRpm);
+            _samples[idx + 1] = 0;
+        }
+
+        // 局部单调化: 只修正派生值, 学到的值不动 (温度更高的箱不应比更低的更省转速)
+        if (idx > 0 && _samples[idx - 1] == 0 && !double.IsNaN(_requiredRpm[idx - 1]))
             _requiredRpm[idx - 1] = Math.Min(_requiredRpm[idx - 1], _requiredRpm[idx]);
-        if (idx < BinCount - 1 && !double.IsNaN(_requiredRpm[idx + 1]))
+        if (idx < BinCount - 1 && _samples[idx + 1] == 0 && !double.IsNaN(_requiredRpm[idx + 1]))
             _requiredRpm[idx + 1] = Math.Max(_requiredRpm[idx + 1], _requiredRpm[idx]);
     }
 

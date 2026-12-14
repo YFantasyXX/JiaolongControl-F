@@ -87,6 +87,24 @@
             <template v-else>拖拽节点调整 / 右键管理节点</template>
           </div>
         </div>
+        <div class="chart-legend">
+          <span class="legend-item">
+            <i class="legend-swatch legend-base" :class="{ gpu: activeTab === 'GPU' }"></i>
+            基础曲线
+          </span>
+          <span class="legend-item">
+            <i class="legend-swatch legend-learned"></i>
+            学习曲线
+          </span>
+          <span class="legend-item">
+            <i class="legend-swatch legend-band"></i>
+            目标温度带
+          </span>
+          <span class="legend-item">
+            <i class="legend-swatch legend-now"></i>
+            当前温度
+          </span>
+        </div>
         <div ref="containerRef" class="svg-container">
           <svg
             v-if="isValidRender"
@@ -232,18 +250,6 @@
               stroke-dasharray="4 4"
               stroke-width="1"
             />
-            <!-- 自适应学习: 学到的等效曲线 -->
-            <polyline
-              v-if="adaptiveLearnedPoints"
-              :points="adaptiveLearnedPoints"
-              fill="none"
-              stroke="#F59E0B"
-              stroke-width="2"
-              stroke-dasharray="6 4"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              opacity="0.9"
-            />
             <polygon
               :points="polygonPoints"
               :fill="activeTab === 'CPU' ? 'url(#cpu-glow)' : 'url(#gpu-glow)'"
@@ -255,6 +261,18 @@
               stroke-width="2.5"
               stroke-linejoin="round"
               stroke-linecap="round"
+            />
+            <!-- 自适应学习: 学习后的等效曲线 (画在基础曲线之上, 重合时也能看到橙色虚线) -->
+            <polyline
+              v-if="adaptiveLearnedPoints"
+              :points="adaptiveLearnedPoints"
+              fill="none"
+              stroke="#F59E0B"
+              stroke-width="2.2"
+              stroke-dasharray="7 4"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              opacity="0.95"
             />
             <g v-for="(p, index) in currentPoints" :key="index">
               <circle
@@ -479,6 +497,23 @@
           </div>
           <div class="text-[11px] text-gray-500">
             当前学习曲线相对基础曲线的主要 RPM 修正点。
+          </div>
+          <div
+            class="text-[11px]"
+            :class="learnedHasDeviation ? 'text-emerald-400/90' : 'text-amber-400/90'"
+          >
+            <template v-if="!adaptiveEnabled">
+              自适应学习未开启，橙色虚线不会出现
+            </template>
+            <template v-else-if="adaptiveSummary.bins === 0">
+              橙色虚线已画出、但当前与基础曲线重合 —— 尚无学习数据，需稳态持续 30 秒以上才会开始学
+            </template>
+            <template v-else-if="!learnedHasDeviation">
+              已学 {{ adaptiveSummary.bins }} 个分箱，但修正量都小于 40 RPM，两条线基本重合
+            </template>
+            <template v-else>
+              橙色虚线已偏离基础曲线，覆盖 {{ adaptiveSummary.bins }} 个分箱
+            </template>
           </div>
           <div class="flex flex-wrap gap-2">
             <span v-for="o in learnedOffsets" :key="o.temp" class="offset-chip">
@@ -767,6 +802,8 @@ const {
   targetTemp,
   onTargetTempChange,
   learnedOffsets,
+  learnedBins,
+  learnedHasDeviation,
   currentTemp,
   currentTempX,
   thrmState,
@@ -888,6 +925,57 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
     justify-content: center;
     color: color-mix(in srgb, var(--color-text-main) 40%, transparent);
     font-size: 13px;
+  }
+}
+
+/* 曲线图例 */
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 0 4px 6px;
+  font-size: 11px;
+  color: color-mix(in srgb, var(--color-text-main) 55%, transparent);
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .legend-swatch {
+    display: inline-block;
+    width: 16px;
+    height: 0;
+    border-top: 2.5px solid transparent;
+
+    &.legend-base {
+      border-top-style: solid;
+      border-top-color: #8a2be2;
+
+      &.gpu {
+        border-top-color: #10b981;
+      }
+    }
+
+    &.legend-learned {
+      border-top-style: dashed;
+      border-top-color: #f59e0b;
+    }
+
+    &.legend-band {
+      height: 10px;
+      width: 12px;
+      border: 1px dashed rgba(16, 185, 129, 0.55);
+      background: rgba(16, 185, 129, 0.12);
+      border-radius: 2px;
+    }
+
+    &.legend-now {
+      border-top-style: dashed;
+      border-top-color: #e11d48;
+    }
   }
 }
 

@@ -63,6 +63,10 @@ public class AutoFanControl : IDisposable
     /// <summary>学习状态快照 (曲线编辑器叠加显示用)</summary>
     public CommandResult GetAdaptiveState()
     {
+        // 控制循环没跑时也要把界面配置同步进引擎, 否则 Cpu.Enabled / 目标带仍是默认值,
+        // 前端会以为"学习没开"从而不画目标带与学习曲线
+        SyncAdaptiveConfig();
+
         var cfg = Bridge.Instance.Config.Fan.Adaptive;
         var payload = new AdaptiveFanStatus
         {
@@ -345,9 +349,11 @@ public class AutoFanControl : IDisposable
         if (!Bridge.Instance.Config.Fan.Adaptive.Enabled) return;
 
         if (cpuByte >= 0)
-            _adaptiveCpu.Feed(dt, cpuTemp, cpuByte * (double)RPM_UNIT_DIVISOR);
+            _adaptiveCpu.Feed(dt, cpuTemp, cpuByte * (double)RPM_UNIT_DIVISOR,
+                CalculateFanSpeed(cpuTemp, FanType.CPU) * (double)RPM_UNIT_DIVISOR);
         if (gpuTemp.HasValue && gpuByte >= 0)
-            _adaptiveGpu.Feed(dt, gpuTemp.Value, gpuByte * (double)RPM_UNIT_DIVISOR);
+            _adaptiveGpu.Feed(dt, gpuTemp.Value, gpuByte * (double)RPM_UNIT_DIVISOR,
+                CalculateFanSpeed(gpuTemp.Value, FanType.GPU) * (double)RPM_UNIT_DIVISOR);
     }
 
     private void PersistAdaptiveIfDue()

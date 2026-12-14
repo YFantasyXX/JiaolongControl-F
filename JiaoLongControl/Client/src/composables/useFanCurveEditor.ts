@@ -426,56 +426,83 @@ export function useFanCurveEditor() {
     return last.speed
   }
 
-  /** 学习后的等效曲线: 原曲线 + 学到的修正 (按最大修正量限幅) */
-  const adaptiveLearnedLine = computed(() => {
+  const LEARN_EDGE_C = 6 // 学习数据向两侧最多外推的温度
+
+  /** 已学到的分箱 (按温度升序; 含后端派生的过渡箱) */
+  const learnedBins = computed(() =>
+    (activeAdaptive.value?.Bins ?? [])
+      .filter((b) => Number.isFinite(b.Temp) && Number.isFinite(b.Rpm) && b.Rpm > 0)
+      .slice()
+      .sort((a, b) => a.Temp - b.Temp),
+  )
+
+  /** 学习曲线在指定温度要求的转速; 远离学习区时返回 null (代表沿用基础曲线) */
+  function learnedRequiredRpmAt(temp: number): number | null {
+    const bins = learnedBins.value
+    if (bins.length === 0) return null
+    const first = bins[0]!
+    const last = bins[bins.length - 1]!
+    if (temp < first.Temp - LEARN_EDGE_C || temp > last.Temp + LEARN_EDGE_C) return null
+    if (bins.length === 1 || temp <= first.Temp) return first.Rpm
+    if (temp >= last.Temp) return last.Rpm
+    for (let i = 0; i < bins.length - 1; i++) {
+      const a = bins[i]!
+      const b = bins[i + 1]!
+      if (temp >= a.Temp && temp <= b.Temp) {
+        const ratio = (temp - a.Temp) / (b.Temp - a.Temp || 1)
+        return a.Rpm + (b.Rpm - a.Rpm) * ratio
+      }
+    }
+    return last.Rpm
+  }
+
+  /**
+   * 学习后的等效曲线: 沿整个温度轴逐度采样。
+   * 未学区间沿用基础曲线 (delta=0), 因此只要开关打开, 这条线始终可见;
+   * 与基础曲线完全重合即表示"尚未学到有效修正"。
+   */
+  const adaptiveLearnedCurve = computed(() => {
     const state = activeAdaptive.value
     const pts: { temp: number; speed: number; delta: number }[] = []
     if (!state?.Enabled) return pts
 
     const maxOffset = state.MaxOffsetRpm || 0
-    for (const bin of state.Bins ?? []) {
-      if (bin.Samples < 2) continue
-      const base = curveRpmAt(currentPoints.value, bin.Temp)
-      const delta = Math.max(-maxOffset, Math.min(bin.Rpm - base, maxOffset))
-      if (Math.abs(delta) < 40) continue
+    const range = currentTempRange.value
+    const lo = Math.ceil(range[0]!)
+    const hi = Math.floor(range[1]!)
+    for (let t = lo; t <= hi; t += 1) {
+      const base = curveRpmAt(currentPoints.value, t)
+      const required = learnedRequiredRpmAt(t)
+      const delta =
+        required === null ? 0 : Math.max(-maxOffset, Math.min(required - base, maxOffset))
       pts.push({
-        temp: bin.Temp,
+        temp: t,
         speed: Math.max(speedRange[0]!, Math.min(base + delta, speedRange[1]!)),
         delta: Math.round(delta),
       })
     }
-    return pts.sort((a, b) => a.temp - b.temp)
+    return pts
   })
 
   const adaptiveLearnedPoints = computed(() =>
-    adaptiveLearnedLine.value.map((p) => `${safeMapX(p.temp)},${safeMapY(p.speed)}`).join(' '),
+    adaptiveLearnedCurve.value.map((p) => `${safeMapX(p.temp)},${safeMapY(p.speed)}`).join(' '),
+  )
+
+  /** 学习曲线是否已经明显偏离基础曲线 (>=40 RPM 视为肉眼可见) */
+  const learnedHasDeviation = computed(() =>
+    adaptiveLearnedCurve.value.some((p) => Math.abs(p.delta) >= 40),
   )
 
   // ==================== 曲线悬停读数 ====================
   const hoverTemp = ref<number | null>(null)
 
-  /** 学习曲线在该温度附近的修正量 (取最近分箱, 超过 3℃ 视为该处无学习数据) */
-  function learnedDeltaAt(temp: number): number | null {
-    if (adaptiveLearnedLine.value.length === 0) return null
-    let best: { temp: number; delta: number } | null = null
-    for (const p of adaptiveLearnedLine.value) {
-      if (!best || Math.abs(p.temp - temp) < Math.abs(best.temp - temp)) {
-        best = { temp: p.temp, delta: p.delta }
-      }
-    }
-    if (!best || Math.abs(best.temp - temp) > 3) return null
-    return best.delta
-  }
-
   const hoverInfo = computed(() => {
     const t = hoverTemp.value
     if (t === null) return null
     const base = Math.round(curveRpmAt(currentPoints.value, t))
-    const delta = learnedDeltaAt(t)
-    const learned =
-      delta === null
-        ? null
-        : Math.round(Math.max(speedRange[0]!, Math.min(base + delta, speedRange[1]!)))
+    const point = adaptiveLearnedCurve.value.find((p) => p.temp === t)
+    const learned = point ? Math.round(point.speed) : null
+    const delta = point ? point.delta : 0
     return {
       temp: t,
       base,
@@ -518,7 +545,8 @@ export function useFanCurveEditor() {
 
   /** 学习偏移摘要: 取偏差最大的 4 个分箱显示 */
   const learnedOffsets = computed(() =>
-    adaptiveLearnedLine.value
+    adaptiveLearnedCurve.value
+      .filter((p) => Math.abs(p.delta) >= 10)
       .map((p) => ({ temp: p.temp, delta: p.delta }))
       .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
       .slice(0, 4),
@@ -878,7 +906,9 @@ export function useFanCurveEditor() {
     adaptiveEnabled,
     onAdaptiveFieldChange,
     adaptiveBand,
-    adaptiveLearnedLine,
+    adaptiveLearnedCurve,
+    learnedHasDeviation,
+    learnedBins,
     adaptiveLearnedPoints,
     adaptiveSummary,
     adaptiveLoading,
