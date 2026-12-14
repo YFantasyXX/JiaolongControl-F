@@ -1,9 +1,26 @@
 <script setup lang="ts">
+import {ref, watch} from 'vue'
 import RightSide from '@/components/layout/RightSide.vue'
 import TitleBar from '@/components/layout/TitleBar.vue'
 import useStore, {HomeCardType} from '@/stores'
 
 const store = useStore()
+
+const SIDEBAR_KEY = 'jl-sidebar-collapsed'
+const collapsed = ref(false)
+try {
+  collapsed.value = localStorage.getItem(SIDEBAR_KEY) === '1'
+} catch {
+  /* localStorage 不可用时保持展开 */
+}
+
+watch(collapsed, (v) => {
+  try {
+    localStorage.setItem(SIDEBAR_KEY, v ? '1' : '0')
+  } catch {
+    /* 忽略持久化失败 */
+  }
+})
 
 function onClickMenuItem(key: number) {
   store.setPage(key)
@@ -23,16 +40,21 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
     <TitleBar class="z-50 bg-transparent" />
 
     <div class="flex flex-1 overflow-hidden">
-      <!-- 侧边栏 (严格对标图左) -->
-      <aside class="w-[240px] flex flex-col shadow-10 mt-6">
-        <div class="flex-1 h-10 px-4 flex flex-col justify-between overflow-y-auto no-scrollbar">
-          <!-- 主导航：这里改用过滤后的 mainNavItems 数组 -->
+      <!-- 侧边栏: 可收起为图标条 -->
+      <aside
+        class="sidebar flex flex-col shadow-10 mt-6 shrink-0"
+        :class="collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'"
+      >
+        <div class="flex-1 px-2 flex flex-col justify-between overflow-y-auto no-scrollbar">
+          <!-- 主导航 -->
           <nav class="space-y-1.5">
             <button
               v-for="item in mainNavItems"
               :key="item.num"
+              :title="collapsed ? item.title : undefined"
               :class="[
-                'group w-full flex items-center gap-4 px-5 py-3.5 rounded-[5px] transition-all duration-300',
+                'group w-full flex items-center rounded-[5px] transition-all duration-300',
+                collapsed ? 'justify-center px-0 py-3' : 'gap-4 px-5 py-3.5',
                 store.SwitchPages === item.num
                   ? 'nav-item-active'
                   : 'hover:bg-ink/[0.03] text-gray-400 hover:text-gray-1000',
@@ -41,7 +63,7 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
             >
               <!-- 图标容器 (选中时在容器上做 drop-shadow: 滤镜先于遮罩执行, 放在遮罩元素自身会被裁掉) -->
               <div
-                class="w-5 h-5 flex items-center justify-center relative"
+                class="w-5 h-5 flex items-center justify-center relative shrink-0"
                 :class="
                   store.SwitchPages === item.num ? 'drop-shadow-[0_0_6px_rgba(59,130,246,0.9)]' : ''
                 "
@@ -63,21 +85,25 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
                   :style="{ WebkitMaskImage: `url(${item.icon})`, maskImage: `url(${item.icon})` }"
                 ></span>
               </div>
-              <span class="font-medium text-[13px] tracking-wide">{{ item.title }}</span>
+              <span v-if="!collapsed" class="font-medium text-[13px] tracking-wide truncate">
+                {{ item.title }}
+              </span>
             </button>
           </nav>
 
           <!-- 底部工具/设置：独立渲染，触发设置页对应的事件 -->
-          <div class="pb-6">
+          <div class="pb-4 space-y-1.5">
             <button
+              :title="collapsed ? '设置' : undefined"
               :class="[
-                'w-full flex items-center justify-between px-5 py-4 transition-colors',
+                'w-full flex items-center rounded-[5px] transition-colors py-3',
+                collapsed ? 'justify-center px-0' : 'justify-between px-5',
                 store.SwitchPages === settingsNum ? 'text-ink' : 'text-gray-400 hover:text-ink',
               ]"
               @click="onClickMenuItem(settingsNum)"
             >
               <div class="flex items-center gap-4">
-                <div class="w-5 h-5 flex items-center justify-center relative">
+                <div class="w-5 h-5 flex items-center justify-center relative shrink-0">
                   <!-- 设置图标背景氛围炫光 -->
                   <span
                     v-if="store.SwitchPages === settingsNum"
@@ -94,9 +120,19 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
                     ]"
                   />
                 </div>
-                <span class="font-medium text-[13px] tracking-wide">设置</span>
+                <span v-if="!collapsed" class="font-medium text-[13px] tracking-wide">设置</span>
               </div>
-              <icon-right />
+              <icon-right v-if="!collapsed" />
+            </button>
+
+            <!-- 收起 / 展开 -->
+            <button
+              class="collapse-btn"
+              :title="collapsed ? '展开侧边栏' : '收起侧边栏'"
+              @click="collapsed = !collapsed"
+            >
+              <icon-right class="collapse-icon" :class="{ flipped: collapsed }" />
+              <span v-if="!collapsed" class="text-[12px] font-medium">收起侧边栏</span>
             </button>
           </div>
         </div>
@@ -119,3 +155,45 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
     </div>
   </div>
 </template>
+
+<style scoped>
+.sidebar {
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar-expanded {
+  width: 240px;
+}
+
+.sidebar-collapsed {
+  width: 76px;
+}
+
+.collapse-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-radius: 8px;
+  color: color-mix(in srgb, var(--color-text-main) 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-text-main) 8%, transparent);
+  background: color-mix(in srgb, var(--color-text-main) 2%, transparent);
+  transition: all 0.15s ease;
+}
+
+.collapse-btn:hover {
+  color: var(--color-text-main);
+  border-color: color-mix(in srgb, var(--color-text-main) 20%, transparent);
+  background: color-mix(in srgb, var(--color-text-main) 5%, transparent);
+}
+
+.collapse-icon {
+  transition: transform 0.22s ease;
+}
+
+.collapse-icon.flipped {
+  transform: rotate(180deg);
+}
+</style>

@@ -16,6 +16,77 @@ namespace JiaoLongControl.Server.Core.Utils
             _currentVersion = currentVersion;
         }
 
+        /// <summary>GitHub 最新 Release 的关键信息 (供界面内检查更新复用)</summary>
+        public sealed class ReleaseInfo
+        {
+            public string Tag { get; set; } = "";
+            public string Name { get; set; } = "";
+            public string Notes { get; set; } = "";
+            public string SetupUrl { get; set; } = "";
+            public long SetupSize { get; set; }
+            public string PublishedAt { get; set; } = "";
+        }
+
+        /// <summary>
+        /// 读取最新 Release。网络失败或没有 _Setup.exe 附件时返回 null。
+        /// 与 <see cref="CheckForUpdatesAsync"/> 共用同一套解析规则, 避免两处逻辑漂移。
+        /// </summary>
+        public static async Task<ReleaseInfo?> FetchLatestAsync()
+        {
+            try
+            {
+                using var client = new HttpClient();
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+                client.Timeout = TimeSpan.FromSeconds(20);
+
+                string jsonResponse = await client.GetStringAsync(RepoApiUrl);
+                using var doc = JsonDocument.Parse(jsonResponse);
+                var root = doc.RootElement;
+
+                var info = new ReleaseInfo
+                {
+                    Tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "",
+                    Name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
+                    Notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "",
+                    PublishedAt = root.TryGetProperty("published_at", out var p) ? p.GetString() ?? "" : "",
+                };
+                if (string.IsNullOrEmpty(info.Tag)) return null;
+
+                if (root.TryGetProperty("assets", out var assets))
+                {
+                    foreach (var asset in assets.EnumerateArray())
+                    {
+                        string assetName = asset.TryGetProperty("name", out var an) ? an.GetString() ?? "" : "";
+                        if (!assetName.EndsWith("_Setup.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                        info.SetupUrl = asset.TryGetProperty("browser_download_url", out var u)
+                            ? u.GetString() ?? ""
+                            : "";
+                        info.SetupSize = asset.TryGetProperty("size", out var s) ? s.GetInt64() : 0;
+                        break;
+                    }
+                }
+
+                return info.SetupUrl.Length == 0 ? null : info;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>latest 是否比 current 新 (支持 v 前缀、四段号、.A/.B 后缀)</summary>
+        public static bool IsNewer(string latest, string current)
+        {
+            try
+            {
+                return new AppVersion(latest).CompareTo(new AppVersion(current)) > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public async Task CheckForUpdatesAsync()
         {
             try
@@ -117,17 +188,7 @@ namespace JiaoLongControl.Server.Core.Utils
 
         private bool IsNewerVersion(string latest, string current)
         {
-            try
-            {
-                var vLatest = new AppVersion(latest);
-                var vCurrent = new AppVersion(current);
-
-                return vLatest.CompareTo(vCurrent) > 0;
-            }
-            catch
-            {
-                return false;
-            }
+            return IsNewer(latest, current);
         }
 
         /// <summary>

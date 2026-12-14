@@ -172,6 +172,18 @@ winget install JRSoftware.InnoSetup --scope user
 脚本会自动在 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`、`Program Files`、`tools/innosetup` 里找编译器；
 找不到就跳过安装包，只出两个 zip 并给出提示。也可用 `-IsccPath` 显式指定。
 
+**发布策略（重要）**
+
+当前构建默认是 **BETA**，只出本地包 + 推代码，**不发 GitHub Release**：
+
+| 命令 | 作用 |
+|---|---|
+| `tools/pack-release.ps1 -Installer` | 只出包，不联网 |
+| `tools/publish-release.ps1` | 预演：列出将上传的文件，不做任何事 |
+| `tools/publish-release.ps1 -Publish` | 真正建 Release 并上传，需用户明确要求 |
+
+不带 `-Publish` 时只打印清单，避免误发。
+
 自动更新链路：程序启动后请求本仓库 `releases/latest` → 找到 `*_Setup.exe` 附件 → 用户确认后以
 `/SILENT /SUPPRESSMSGBOXES /NORESTART` 静默运行。所以要让自动更新生效，**必须在 GitHub Release 上传这个 Setup.exe**。
 

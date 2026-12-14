@@ -47,6 +47,33 @@ const handleCancel = () => {
   visible.value = false
 }
 
+/** 固定转速预设: 点一次直接锁定, 不再走滑块 + 应用两步 */
+const presets = [1500, 2000, 2500, 3000, 3500, 4000, 4800, 5800]
+const activePreset = computed(() => {
+  const v = FanPageStore.value?.ManualFanSpeed ?? -1
+  return presets.includes(v) ? v : null
+})
+
+async function applyPreset(rpm: number) {
+  if (!FanPageStore.value || loading.value) return
+  loading.value = true
+  try {
+    FanPageStore.value.ManualFanSpeed = rpm
+    await stopAutoFanIfRunning()
+    const res = await Fan.SetFanSpeed(rpm)
+    if (res.Success) {
+      Message.success(`已锁定 ${rpm} RPM`)
+      configStore.debouncedSave()
+    } else {
+      Message.error(res.Message)
+    }
+  } catch {
+    Message.error('应用失败，请检查桥接服务')
+  } finally {
+    loading.value = false
+  }
+}
+
 async function handleRemoveFanClick() {
   try {
     await stopAutoFanIfRunning()
@@ -124,6 +151,57 @@ async function handleRemoveFanClick() {
             </div>
           </div>
         </div>
+
+        <!-- ==================== 固定转速: 一键锁定 ==================== -->
+        <div class="panel-card p-6">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <span class="text-[10px] font-bold text-purple-400 uppercase tracking-widest block"
+                >Fixed Speed</span
+              >
+              <h2 class="text-base font-semibold mt-1 text-gray-200">固定转速</h2>
+              <p class="text-[11px] text-gray-500 mt-1">
+                点一下即锁定到该转速，自动关闭曲线温控。想回到自动控制点「解除锁定」。
+              </p>
+            </div>
+            <div class="text-right shrink-0">
+              <span class="text-[10px] text-gray-500 block">当前</span>
+              <span class="text-lg font-black font-mono text-ink leading-none">
+                {{ FanPageStore.ManualFanSpeed }}
+              </span>
+              <span class="text-gray-500 text-[10px] font-bold font-mono ml-1">RPM</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-4 gap-2.5 mt-4">
+            <button
+              v-for="rpm in presets"
+              :key="rpm"
+              :disabled="loading"
+              class="preset-btn"
+              :class="{ active: activePreset === rpm }"
+              @click="applyPreset(rpm)"
+            >
+              {{ rpm }}
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 mt-4">
+            <span class="text-[11px] text-gray-500">
+              <template v-if="activePreset !== null">
+                已锁定
+                <span class="text-emerald-400 font-mono font-bold">{{ activePreset }}</span> RPM
+              </template>
+              <template v-else>未使用预设值（{{ FanPageStore.ManualFanSpeed }} RPM）</template>
+            </span>
+            <button
+              class="text-xs font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] px-4 py-1.5 rounded-lg transition-all"
+              @click="handleRemoveFanClick"
+            >
+              解除锁定
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- ==================== 右侧：实时监控与安全提醒栏 ==================== -->
@@ -172,3 +250,34 @@ async function handleRemoveFanClick() {
     <a-spin dot />
   </div>
 </template>
+
+<style scoped>
+.preset-btn {
+  padding: 10px 0;
+  border-radius: 10px;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--color-text-main) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-text-main) 10%, transparent);
+  background: color-mix(in srgb, var(--color-text-main) 3%, transparent);
+  transition: all 0.15s ease;
+}
+
+.preset-btn:hover:not(:disabled) {
+  color: var(--color-text-main);
+  border-color: color-mix(in srgb, #8a2be2 45%, transparent);
+  background: color-mix(in srgb, #8a2be2 10%, transparent);
+}
+
+.preset-btn.active {
+  color: #fff;
+  border-color: transparent;
+  background: linear-gradient(90deg, #7c3aed, #4f46e5);
+  box-shadow: 0 0 14px rgba(138, 43, 226, 0.35);
+}
+
+.preset-btn:disabled {
+  opacity: 0.5;
+}
+</style>

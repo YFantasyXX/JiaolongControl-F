@@ -36,7 +36,7 @@ defineProps<{
         <h1
           class="text-2xl font-semibold tracking-wide bg-gradient-to-r from-ink via-indigo-400 to-purple-400 bg-clip-text text-transparent"
         >
-          JiaoLong Control
+          JiaoLong Control-F
         </h1>
         <p class="text-sm text-gray-400 mt-2">为极致性能而生，掌控每一分潜能</p>
       </div>

@@ -58,6 +58,17 @@ export interface RangeInfo {
   Max: number
 }
 
+/** 检查更新返回: 与后端 UpdateController.Check 的 Data 对应 */
+export interface UpdateCheckInfo {
+  HasUpdate: boolean
+  Current: string
+  Latest: string
+  Notes: string
+  SizeMb: number
+  PublishedAt: string
+  Reachable: boolean
+}
+
 export interface VfPoint {
   Mv: number
   Mhz: number
@@ -172,6 +183,10 @@ export interface BridgeApi {
     TestConnection(): HostBridgePromise<string>
     PushToThrm(): HostBridgePromise<void>
     PullFromThrm(): HostBridgePromise<void>
+  }
+  Update: {
+    Check(): HostBridgePromise<UpdateCheckInfo>
+    Install(useMirror?: boolean): HostBridgePromise<void>
   }
   KeyboardGradient: {
     Start(): HostBridgePromise<void>
@@ -386,6 +401,11 @@ export const ThrmLink = {
   TestConnection: () => call(raw.ThrmLink.TestConnection()),
   PushToThrm: () => call(raw.ThrmLink.PushToThrm()),
   PullFromThrm: () => call(raw.ThrmLink.PullFromThrm()),
+}
+
+export const Update = {
+  Check: () => call(raw.Update.Check()),
+  Install: (useMirror = false) => call(raw.Update.Install(useMirror)),
 }
 
 export const KeyboardGradient = {

@@ -2,6 +2,7 @@
 import {computed} from 'vue'
 import SettingToggle from '@/components/common/SettingToggle.vue'
 import PawnIODriverMode from './Settings/components/PawnIODriverMode.vue'
+import SoftwareUpdate from './Settings/components/SoftwareUpdate.vue'
 import ThemeSetting from './Settings/components/ThemeSetting.vue'
 import BootAutoStart from './Settings/components/BootAutoStart.vue'
 import {useConfigStore} from '@/stores/config'
@@ -95,6 +96,9 @@ const visibleCards = computed(() => {
       />
 
       <PawnIODriverMode key="pawnio" />
+
+      <!-- 软件更新 -->
+      <SoftwareUpdate key="update" />
     </TransitionGroup>
   </div>
 </template>

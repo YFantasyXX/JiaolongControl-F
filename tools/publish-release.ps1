@@ -25,7 +25,9 @@ param(
     [string]$Token = "",
     [string]$TokenFile = "",
     [string]$NotesFile = "",
-    [switch]$Draft
+    [switch]$Draft,
+    # 不加此开关只做预演, 不会真的创建 Release —— 默认构建是 BETA, 发布由用户显式决定
+    [switch]$Publish
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,6 +104,18 @@ else {
     "## $Version`n`n详见仓库 FORK-NOTES.md。"
 }
 Write-Host "[1/3] 版本 $Version, 说明 $([IO.Path]::GetFileName($NotesFile))" -ForegroundColor Cyan
+
+if (-not $Publish) {
+    Write-Host "[预演] 版本 $Version, 目标 $tag" -ForegroundColor Yellow
+    Write-Host "       将上传:" -ForegroundColor Yellow
+    foreach ($p in $assets) {
+        $mark = if (Test-Path $p) { "OK" } else { "缺失" }
+        Write-Host ("         [{0}] {1}" -f $mark, (Split-Path $p -Leaf)) -ForegroundColor DarkGray
+    }
+    Write-Host "       未加 -Publish, 什么都没做。要真发 Release 请加 -Publish。" -ForegroundColor Yellow
+    return
+}
+
 
 # ---------- 建/取 Release ----------
 $existing = $null

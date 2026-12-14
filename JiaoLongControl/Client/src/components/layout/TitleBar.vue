@@ -12,7 +12,7 @@ function handleMouseDown(e: MouseEvent) {
   <div class="title-bar">
     <div class="drag-region" @mousedown="handleMouseDown">
       <img src="@/assets/icon/icon.png" class="logo" alt="logo" />
-      <span class="title">JiaoLong Control</span>
+      <span class="title">JiaoLong Control-F</span>
     </div>
     <div class="window-actions">
       <div class="action-btn" @click="Window.Minimize()">

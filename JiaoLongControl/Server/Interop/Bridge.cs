@@ -49,6 +49,7 @@ namespace JiaoLongControl.Server.Interop
         public SystemInfoController SystemInfo { get; } = new();
         public OsdController Osd { get; } = new();
         public ThrmLinkController ThrmLink { get; } = new();
+        public UpdateController Update { get; } = new();
 
         public void Dispose()
         {
