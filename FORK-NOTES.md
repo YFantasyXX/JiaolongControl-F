@@ -4,7 +4,8 @@
 在原版基础上增加了「自适应学习风扇曲线」和「THRM 外置散热器联动」两部分能力，并重做了风扇曲线编辑器的交互。
 
 - 上游项目：https://github.com/GaoXanSheng/JiaolongControl
-- 本分支：`windows/X86-64`，版本号 `10.22.0`
+- 本分支：`windows/X86-64`
+- 当前版本：`10.21.16.1`（前三段 = 上游最新发布，第四段 = 本 fork 修订号）
 - 许可证：与原版一致，MIT（见 [LICENSE.md](LICENSE.md)）
 
 > 除本文件列出的改动外，其余功能均来自上游。硬件控制风险高，本分支不提供任何担保，
@@ -173,7 +174,33 @@ winget install JRSoftware.InnoSetup --scope user
 自动更新链路：程序启动后请求本仓库 `releases/latest` → 找到 `*_Setup.exe` 附件 → 用户确认后以
 `/SILENT /SUPPRESSMSGBOXES /NORESTART` 静默运行。所以要让自动更新生效，**必须在 GitHub Release 上传这个 Setup.exe**。
 
-## 七、致谢
+## 七、版本号规则与同步上游
+
+版本号采用四段：`<上游主>.<上游次>.<上游修订>.<本 fork 修订>`，例如 `10.21.16.1`。
+
+| 场景 | 做法 |
+|---|---|
+| 本 fork 修 bug / 加小功能 | 只加第四段：`10.21.16.1` → `10.21.16.2` |
+| 上游发布新版（如 `10.22.0`） | 合并上游后，前三段改为上游版本，第四段回到 `1`：`10.22.0.1` |
+
+这样做的两个好处：
+
+1. **本 fork 的版本号永远不会越过上游**——前三段始终是上游已经发布过的号码
+2. **上游发新版时可以直接对齐**，不用猜自己该编到什么号，也不会出现"fork 版本比上游还大、看起来像抢跑"的情况
+
+`InnoUpdater` 用 `Version.TryParse` 比较，支持四段，`10.21.16.1 > 10.21.16` 成立，
+所以自动更新能正确识别"fork 的这一版比上游原版新"。
+
+同步上游时的冲突热点（这三处改得最深，基本必冲突）：
+
+- `Server/Core/Controllers/AutoFanControl.cs` —— 学习层插在控制循环中间
+- `Server/Core/Models/JiaoLongConfig.cs` —— `Fan` 段新增了 Profiles / Adaptive / ThrmLink
+- `Client/src/composables/useFanCurveEditor.ts`、`pages/FanCurveEditor.vue` —— 界面大部分重写了
+
+建议流程：`git fetch upstream` → 在 `windows/X86-64` 上 merge 上游 → 手工解冲突 →
+改前三段版本号 → 跑 `./tools/pack-release.ps1 -Build -Installer` 验证。
+
+## 八、致谢
 
 - 上游作者 [GaoXanSheng](https://github.com/GaoXanSheng) 提供了完整的项目骨架、EC 访问层与前端界面
 - [THRM](https://github.com/TIANLI0/THRM)（作者 TIANLI0）提供了本地 IPC 接口
