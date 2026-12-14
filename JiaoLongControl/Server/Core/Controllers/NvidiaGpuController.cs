@@ -181,9 +181,25 @@ namespace JiaoLongControl.Server.Core.Controllers
             {
                 var gpu = GetGPU(gpuIndex);
                 int baseMhz = (int)(gpu.BaseClockFrequencies.GraphicsClock.Frequency / 1000);
+                // BoostClockFrequencies 是厂商标称睿频 (如 4060/4070 Laptop 的 1980),
+                // 而驱动实际允许的 SM 上限通常更高 (4070 Laptop 为 3105)。
+                // 滑块上限若只到标称睿频, 用户就永远调不到驱动真正允许的频率。
                 int boostMhz = (int)(gpu.BoostClockFrequencies.GraphicsClock.Frequency / 1000);
-                if (baseMhz == 0 || boostMhz == 0) throw new Exception("Invalid clocks");
-                return new CommandResult(true, "获取成功", new { Min = baseMhz, Max = boostMhz });
+                int driverMaxMhz = 0;
+                try { driverMaxMhz = NvmlInterop.GetMaxSmClockMhz(ResolveGpuIndex(gpuIndex)); }
+                catch { driverMaxMhz = 0; }
+
+                int maxMhz = Math.Max(boostMhz, driverMaxMhz);
+                if (baseMhz <= 0) baseMhz = Math.Max(0, maxMhz - 1200);
+                if (maxMhz <= 0) throw new Exception("Invalid clocks");
+
+                return new CommandResult(true, "获取成功", new
+                {
+                    Min = baseMhz,
+                    Max = maxMhz,
+                    NominalBoost = boostMhz,
+                    DriverMax = driverMaxMhz,
+                });
             }
             catch { return new CommandResult(true, "获取成功 (Fallback)", new { Min = 0, Max = 3500 }); }
         }
