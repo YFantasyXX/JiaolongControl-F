@@ -84,7 +84,40 @@ namespace JiaoLongControl.Server
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
+            ApplyDwmFrame();
             RestoreWindowSize();
+        }
+
+        private const int DwmwaUseImmersiveDarkMode = 20;
+        private const int DwmwaBorderColor = 34;
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        /// <summary>
+        /// 压掉系统绘制的那圈白边。
+        /// 本窗口是 WindowStyle=None + WindowChrome, Windows 11 仍会沿边缘画一条系统边框,
+        /// 颜色跟系统主题走 —— 在浅色系统上就是一圈刺眼的白线。
+        /// 直接把 DWM 的边框色指到窗口底色, 同时声明暗色模式让阴影/圆角配色一起对齐。
+        /// </summary>
+        private void ApplyDwmFrame()
+        {
+            try
+            {
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+
+                int dark = 1; // 界面主体是深色, 不管系统主题都按暗色声明
+                DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+
+                // COLORREF = 0x00BBGGRR
+                int border = 0x1C | (0x0B << 8) | (0x07 << 16);
+                DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref border, sizeof(int));
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"设置窗口边框颜色失败: {ex.Message}");
+            }
         }
 
         private void RestoreWindowSize()
@@ -801,7 +834,10 @@ namespace JiaoLongControl.Server
         /// <summary>按当前主题刷新窗口/WebView/遮罩配色(启动与 theme-changed 时调用)</summary>
         private void ApplyThemeColors()
         {
-            Background = new SolidColorBrush(UiTheme.Background(_isLight));
+            // 窗口自身的背景只在 WebViewHost 的 2px Margin 里露出来 (那圈是拖拽缩放用的)。
+            // 这里不跟主题走: 浅色主题下会被刷成 #E9EDF5, 看起来就是"软件四周一圈白边"。
+            // 固定深色, 当作窗口外框。
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x07, 0x0B, 0x1C));
             if (_webView != null)
             {
                 _webView.DefaultBackgroundColor = DrawingColorFrom(UiTheme.Background(_isLight));
