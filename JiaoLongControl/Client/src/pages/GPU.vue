@@ -74,8 +74,10 @@ async function fetchGpuRanges() {
       const min = core.Data.Min ?? 0
       const max = core.Data.Max ?? 500
       coreClockRange.value = { Min: min, Max: max }
+      // 这是「最低频率」滑杆, 越界/未设置时应落在下限而不是上限。
+      // 落到上限等于把 GPU 钉死在驱动最高频, 空闲也不降频, 会持续高温高噪。
       if (GPUData.value && (GPUData.value.GpuClock < min || GPUData.value.GpuClock > max)) {
-        GPUData.value.GpuClock = max
+        GPUData.value.GpuClock = min
       }
     }
 
@@ -84,7 +86,7 @@ async function fetchGpuRanges() {
       const max = mem.Data.Max ?? 1500
       memClockRange.value = { Min: min, Max: max }
       if (GPUData.value && (GPUData.value.MemoryClock < min || GPUData.value.MemoryClock > max)) {
-        GPUData.value.MemoryClock = max
+        GPUData.value.MemoryClock = min
       }
     }
   } catch (err) {
@@ -199,8 +201,9 @@ async function handleResetNormal() {
       return false
     }
     if (GPUData.value) {
-      GPUData.value.GpuClock = coreClockRange.value.Max
-      GPUData.value.MemoryClock = memClockRange.value.Max
+      // 重置回"不额外抬升下限", 即基础频率; 设成上限会把 GPU 钉在最高频
+      GPUData.value.GpuClock = coreClockRange.value.Min
+      GPUData.value.MemoryClock = memClockRange.value.Min
     }
     return '常规设置已恢复默认'
   }, 'info', '常规设置已恢复默认', '重置值保存失败', '重置失败，请检查显卡驱动及桥接服务')

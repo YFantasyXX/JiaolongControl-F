@@ -190,7 +190,8 @@ namespace JiaoLongControl.Server.Core.Controllers
                 catch { driverMaxMhz = 0; }
 
                 int maxMhz = Math.Max(boostMhz, driverMaxMhz);
-                if (baseMhz <= 0) baseMhz = Math.Max(0, maxMhz - 1200);
+                // 下限取真实基础频率; 读不到时按上限的 1/3 兜底, 避免下限被抬到接近上限
+                if (baseMhz <= 0) baseMhz = Math.Max(300, maxMhz / 3);
                 if (maxMhz <= 0) throw new Exception("Invalid clocks");
 
                 return new CommandResult(true, "获取成功", new
