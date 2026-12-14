@@ -135,15 +135,15 @@
 5. 观察图上的橙色虚线是否逐渐偏离蓝线，面板底部显示已学箱数 / 成熟度 / 当前修正
 6. 学偏了点「重置学习」，立刻回到原始曲线
 
-## 六、发布方式（两个包）
+## 六、发布方式（三个包）
 
 发版时执行：
 
 ```powershell
 # 只打包（发布目录已是最新）
-./tools/pack-release.ps1
+./tools/pack-release.ps1 -Installer
 # 先编译再打包（本地没装 SDK 时用工作区里那份）
-./tools/pack-release.ps1 -Build -DotnetRoot ../tools/dotnet8
+./tools/pack-release.ps1 -Build -Installer -DotnetRoot ../tools/dotnet8
 ```
 
 产物在 `dist/`：
@@ -152,13 +152,26 @@
 |---|---|---|
 | `JiaoLongControl-v{版本}-full.zip` | publish 全量（含 `runtimes/`、全部依赖 DLL） | 首次安装、换机、跨版本升级 |
 | `JiaoLongControl-v{版本}-update.zip` | 排除 `config/`、`runtimes/`、`*.pdb`、`*.xml`、`*.log` | 覆盖到旧版本目录，**不会动你的配置与学习数据** |
-| `SHA256SUMS-v{版本}.txt` | 两个包的 SHA256 与体积 | 校验下载完整性 |
+| `JiaoLongControl-v{版本}_Setup.exe` | Inno Setup 安装包 | 双击安装；**也是自动更新唯一认的格式** |
+| `SHA256SUMS-v{版本}.txt` | 三个产物的 SHA256 与体积 | 校验下载完整性 |
 
-约定：**update 包永远不含 `config/`**，所以解压覆盖不会覆盖 `config.yaml` 和 `adaptive-fan.json`。
-如果覆盖后启动报缺 DLL（跨 .NET 版本升级会出现），改用 full 包即可。
+约定：
 
-注意：本项目的自动更新（`InnoUpdater`）只识别 Release 附件里的 `*_Setup.exe`，
-两个 zip 不会被自动更新拉取。要么手动下载覆盖，要么另行提供 Inno Setup 安装包。
+- **update 包与安装包都不含 `config/`**，覆盖 / 升级安装不会覆盖 `config.yaml` 与 `adaptive-fan.json`，卸载时也不删
+- 安装包文件名必须以 `_Setup.exe` 结尾 —— 这是 `InnoUpdater` 匹配 Release 附件的规则
+- 覆盖后启动报缺 DLL（跨 .NET 版本升级会出现）时，改用 full 包或安装包
+
+编译安装包需要 Inno Setup（脚本在 `tools/installer.iss`）：
+
+```powershell
+winget install JRSoftware.InnoSetup --scope user
+```
+
+脚本会自动在 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`、`Program Files`、`tools/innosetup` 里找编译器；
+找不到就跳过安装包，只出两个 zip 并给出提示。也可用 `-IsccPath` 显式指定。
+
+自动更新链路：程序启动后请求本仓库 `releases/latest` → 找到 `*_Setup.exe` 附件 → 用户确认后以
+`/SILENT /SUPPRESSMSGBOXES /NORESTART` 静默运行。所以要让自动更新生效，**必须在 GitHub Release 上传这个 Setup.exe**。
 
 ## 七、致谢
 

@@ -18,9 +18,11 @@
 #>
 param(
     [switch]$Build,
+    [switch]$Installer,
     [string]$DotnetRoot = "",
     [string]$Configuration = "Release",
-    [string]$Platform = "x64"
+    [string]$Platform = "x64",
+    [string]$IsccPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,7 +37,7 @@ $distDir = Join-Path $repoRoot "../dist"
 if ($Build) {
     $dotnet = if ($DotnetRoot) { Join-Path $DotnetRoot "dotnet.exe" } else { "dotnet" }
     if ($DotnetRoot) { $env:DOTNET_ROOT = (Resolve-Path $DotnetRoot).Path }
-    Write-Host "[1/4] 编译发布 ..." -ForegroundColor Cyan
+    Write-Host "[1/6] 编译发布 ..." -ForegroundColor Cyan
     & $dotnet publish $project -c $Configuration -p:Platform=$Platform --nologo -v q
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败 (exit $LASTEXITCODE)" }
 }
@@ -45,7 +47,7 @@ if (-not (Test-Path $publishDir)) { throw "找不到发布目录: $publishDir" }
 # ---------- 2. 读版本号 ----------
 $version = (Select-String -Path $project -Pattern '<AppVersion>([^<]+)</AppVersion>').Matches[0].Groups[1].Value
 if (-not $version) { throw "读不到 AppVersion" }
-Write-Host "[2/4] 版本 $version" -ForegroundColor Cyan
+Write-Host "[2/6] 版本 $version" -ForegroundColor Cyan
 
 if (-not (Test-Path $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
 
@@ -68,7 +70,7 @@ function New-ZipFromFiles {
 $allFiles = Get-ChildItem -Path $publishDir -Recurse -File
 
 # ---------- 3. 全新完整包 ----------
-Write-Host "[3/4] 打包 full ..." -ForegroundColor Cyan
+Write-Host "[3/6] 打包 full ..." -ForegroundColor Cyan
 $fullZip = Join-Path $distDir "JiaoLongControl-v$version-full.zip"
 New-ZipFromFiles -ZipPath $fullZip -Files $allFiles -BaseDir $publishDir
 
@@ -91,16 +93,53 @@ Write-Host "      共 $($allFiles.Count) 个文件，更新包保留 $($updateFi
 $updateZip = Join-Path $distDir "JiaoLongControl-v$version-update.zip"
 New-ZipFromFiles -ZipPath $updateZip -Files $updateFiles -BaseDir $publishDir
 
-# ---------- 5. 校验清单 ----------
+# ---------- 5. 可选：编译 Inno Setup 安装包 ----------
+$setupExe = $null
+if ($Installer) {
+    $iscc = $IsccPath
+    if (-not $iscc) {
+        $candidates = @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            (Join-Path $repoRoot "../tools/innosetup/ISCC.exe")
+        )
+        $iscc = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    }
+    if (-not $iscc) {
+        Write-Warning "未找到 ISCC.exe。装一次 Inno Setup 即可: winget install JRSoftware.InnoSetup --scope user"
+        Write-Warning "本次跳过 Setup.exe, 只产出两个 zip。"
+    }
+    else {
+        Write-Host "[4/6] 编译安装包 ..." -ForegroundColor Cyan
+        # ISCC 的 /D 传值在部分版本会被误判为第二个脚本, 这里改用环境变量, iss 内用 GetEnv 读取
+        $env:JLC_VERSION = $version
+        & $iscc (Join-Path $PSScriptRoot "installer.iss") | Out-Null
+        Remove-Item Env:\JLC_VERSION -ErrorAction SilentlyContinue
+        $setupExe = Join-Path $distDir ("JiaoLongControl-v" + $version + "_Setup.exe")
+        if (Test-Path $setupExe) {
+            Write-Host "      已生成 $(Split-Path $setupExe -Leaf)" -ForegroundColor DarkGray
+        }
+        else {
+            Write-Warning "ISCC 执行完成但没找到输出文件: $setupExe"
+            $setupExe = $null
+        }
+    }
+}
+
+# ---------- 6. 校验清单 ----------
+$targets = @($fullZip, $updateZip)
+if ($setupExe) { $targets += $setupExe }
+
 $lines = @()
-foreach ($z in @($fullZip, $updateZip)) {
-    $hash = (Get-FileHash $z -Algorithm SHA256).Hash
-    $sizeMb = [math]::Round((Get-Item $z).Length / 1MB, 2)
-    $lines += "$hash  $(Split-Path $z -Leaf)  ($sizeMb MB)"
+foreach ($f in $targets) {
+    $hash = (Get-FileHash $f -Algorithm SHA256).Hash
+    $sizeMb = [math]::Round((Get-Item $f).Length / 1MB, 2)
+    $lines += "$hash  $(Split-Path $f -Leaf)  ($sizeMb MB)"
 }
 $manifest = Join-Path $distDir "SHA256SUMS-v$version.txt"
 $lines | Set-Content -Path $manifest -Encoding utf8
 
-Write-Host "[4/4] 完成" -ForegroundColor Green
+Write-Host "完成" -ForegroundColor Green
 $lines | ForEach-Object { Write-Host "      $_" }
 Write-Host "      清单: $manifest" -ForegroundColor DarkGray
