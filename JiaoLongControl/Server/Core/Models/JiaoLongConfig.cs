@@ -1,4 +1,4 @@
-using YamlDotNet.Serialization;
+﻿using YamlDotNet.Serialization;
 
 namespace JiaoLongControl.Server.Core.Models;
 
@@ -135,19 +135,158 @@ public class FanSection
 
     public List<FanPoint> CpuFanCurve { get; set; } = new()
     {
-        new() { temp = 60, speed = 1500 }, new() { temp = 65, speed = 2104 },
-        new() { temp = 70, speed = 2778 }, new() { temp = 75, speed = 3158 },
-        new() { temp = 80, speed = 3365 }, new() { temp = 86, speed = 3607 },
-        new() { temp = 91, speed = 3849 }, new() { temp = 94, speed = 4828 },
-        new() { temp = 97, speed = 5415 }, new() { temp = 100, speed = 5800 },
+        new() { temp = 30, speed = 1500 }, new() { temp = 45, speed = 1500 },
+        new() { temp = 55, speed = 1500 }, new() { temp = 60, speed = 1500 },
+        new() { temp = 65, speed = 2104 }, new() { temp = 70, speed = 2778 },
+        new() { temp = 75, speed = 3158 }, new() { temp = 80, speed = 3365 },
+        new() { temp = 86, speed = 3607 }, new() { temp = 91, speed = 3849 },
+        new() { temp = 94, speed = 4828 }, new() { temp = 97, speed = 5415 },
+        new() { temp = 100, speed = 5800 }, new() { temp = 105, speed = 5800 },
+        new() { temp = 110, speed = 5800 },
     };
 
     public List<FanPoint> GpuFanCurve { get; set; } = new()
     {
-        new() { temp = 60, speed = 3000 }, new() { temp = 65, speed = 4000 },
-        new() { temp = 70, speed = 4800 }, new() { temp = 75, speed = 5000 },
-        new() { temp = 80, speed = 5400 }, new() { temp = 87, speed = 5800 },
+        new() { temp = 30, speed = 1500 }, new() { temp = 45, speed = 2500 },
+        new() { temp = 55, speed = 2800 }, new() { temp = 60, speed = 3000 },
+        new() { temp = 65, speed = 4000 }, new() { temp = 70, speed = 4800 },
+        new() { temp = 75, speed = 5000 }, new() { temp = 80, speed = 5400 },
+        new() { temp = 87, speed = 5800 }, new() { temp = 95, speed = 5800 },
+        new() { temp = 110, speed = 5800 },
     };
+
+    [ConfigComment("自适应学习优化 (在原曲线上叠加学习到的修正量, 不改写原曲线, 关闭即完全恢复)")]
+    public AdaptiveFanSection Adaptive { get; set; } = new();
+
+    [ConfigComment("THRM 双向联动 (与飞智 BS 系列散热器控制中心同步目标温度/学习倾向/曲线方案)")]
+    public ThrmLinkSection ThrmLink { get; set; } = new();
+
+    [ConfigComment("当前激活的风扇曲线方案名")]
+    public string ActiveProfile { get; set; } = "默认";
+
+    [ConfigComment("风扇曲线方案列表 (可新建多套, 切换即时生效)")]
+    public List<FanProfile> Profiles { get; set; } = new()
+    {
+        new FanProfile
+        {
+            Name = "默认",
+            CpuFanCurve = new List<FanPoint>
+            {
+                new() { temp = 30, speed = 1500 }, new() { temp = 45, speed = 1500 },
+                new() { temp = 55, speed = 1500 }, new() { temp = 60, speed = 1500 },
+                new() { temp = 65, speed = 2104 }, new() { temp = 70, speed = 2778 },
+                new() { temp = 75, speed = 3158 }, new() { temp = 80, speed = 3365 },
+                new() { temp = 86, speed = 3607 }, new() { temp = 91, speed = 3849 },
+                new() { temp = 94, speed = 4828 }, new() { temp = 97, speed = 5415 },
+                new() { temp = 100, speed = 5800 }, new() { temp = 105, speed = 5800 },
+                new() { temp = 110, speed = 5800 },
+            },
+            GpuFanCurve = new List<FanPoint>
+            {
+                new() { temp = 30, speed = 1500 }, new() { temp = 45, speed = 2500 },
+                new() { temp = 55, speed = 2800 }, new() { temp = 60, speed = 3000 },
+                new() { temp = 65, speed = 4000 }, new() { temp = 70, speed = 4800 },
+                new() { temp = 75, speed = 5000 }, new() { temp = 80, speed = 5400 },
+                new() { temp = 87, speed = 5800 }, new() { temp = 95, speed = 5800 },
+                new() { temp = 110, speed = 5800 },
+            },
+        }
+    };
+
+    /// <summary>
+    /// 当前生效方案 (找不到时回退到第一个)。
+    /// 读取时同步旧字段 CpuFanCurve/GpuFanCurve, 保持老版本配置文件与 UI 兼容。
+    /// </summary>
+    [YamlIgnore]
+    public FanProfile Active
+    {
+        get
+        {
+            var profile = Profiles.FirstOrDefault(p => p.Name == ActiveProfile)
+                          ?? Profiles.FirstOrDefault()
+                          ?? new FanProfile { Name = "默认" };
+            CpuFanCurve = profile.CpuFanCurve;
+            GpuFanCurve = profile.GpuFanCurve;
+            return profile;
+        }
+    }
+}
+
+public class FanProfile
+{
+    [ConfigComment("方案名称")]
+    public string Name { get; set; } = "";
+
+    [ConfigComment("CPU 温度-转速曲线")]
+    public List<FanPoint> CpuFanCurve { get; set; } = new();
+
+    [ConfigComment("GPU 温度-转速曲线")]
+    public List<FanPoint> GpuFanCurve { get; set; } = new();
+}
+
+public class AdaptiveFanSection
+{
+    [ConfigComment("启用自适应学习优化风扇曲线")]
+    public bool Enabled { get; set; }
+
+    [ConfigComment("CPU 目标温度带下限 (℃): 低于此值视为转速过剩, 学习降速降噪")]
+    [ConfigRange(45, 95)]
+    public int CpuTargetLow { get; set; } = 72;
+
+    [ConfigComment("CPU 目标温度带上限 (℃): 高于此值视为转速不足, 学习加转压温")]
+    [ConfigRange(50, 100)]
+    public int CpuTargetHigh { get; set; } = 82;
+
+    [ConfigComment("GPU 目标温度带下限 (℃)")]
+    [ConfigRange(40, 90)]
+    public int GpuTargetLow { get; set; } = 68;
+
+    [ConfigComment("GPU 目标温度带上限 (℃)")]
+    [ConfigRange(45, 95)]
+    public int GpuTargetHigh { get; set; } = 78;
+
+    [ConfigComment("相对原曲线的最大修正量 (RPM), 防止学偏 (0 = 不修正)")]
+    [ConfigRange(0, 3000)]
+    public int MaxOffsetRpm { get; set; } = 1200;
+
+    [ConfigComment("硬保护温度 (℃): 达到即满速, 且该样本不参与学习")]
+    [ConfigRange(80, 105)]
+    public int HardLimitTemp { get; set; } = 93;
+
+    [ConfigComment("学习结果落盘到 config/adaptive-fan.json")]
+    public bool PersistLearning { get; set; } = true;
+
+    [ConfigComment("学习倾向: cool=偏散热 / balanced=均衡 / quiet=偏静音")]
+    public string LearnMode { get; set; } = "balanced";
+
+    [ConfigComment("目标温度 (℃): 学习会把稳态温度收敛到这个上限附近, 调低偏散热, 调高偏静音")]
+    [ConfigRange(50, 100)]
+    public int TargetTemp { get; set; } = 80;
+}
+
+public class ThrmLinkSection
+{
+    [ConfigComment("启用 THRM 双向联动 (需 THRM Core 正在运行, 本程序以管理员身份启动)")]
+    public bool Enabled { get; set; }
+
+    [ConfigComment("同步目标温度: JiaoLongControl.Adaptive.TargetTemp <-> THRM.smartControl.targetTemp")]
+    public bool SyncTargetTemp { get; set; } = true;
+
+    [ConfigComment("同步学习倾向: cool/balanced/quiet <-> cooling/balanced/quiet")]
+    public bool SyncLearnMode { get; set; } = true;
+
+    [ConfigComment("同步曲线方案: 使用双方当前激活方案的温度-转速点")]
+    public bool SyncCurve { get; set; } = true;
+
+    [ConfigComment("同步智能变频开关")]
+    public bool SyncAutoControl { get; set; }
+
+    [ConfigComment("联动轮询间隔 (ms)")]
+    [ConfigRange(1000, 10000)]
+    public int PollIntervalMs { get; set; } = 2000;
+
+    [ConfigComment("冲突时的主导方: jiaolong=本机覆盖 THRM / thrm=THRM 覆盖本机")]
+    public string PreferredSource { get; set; } = "jiaolong";
 }
 
 public class FanPoint

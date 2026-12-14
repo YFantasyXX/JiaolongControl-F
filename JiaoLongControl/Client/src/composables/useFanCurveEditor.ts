@@ -1,8 +1,15 @@
 import {computed, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
 import {Message} from '@arco-design/web-vue'
-import {AutoFanControl, Fan} from '@/utils/bridge'
+import {AutoFanControl, CPU, Fan, NvidiaGpu, ThrmLink} from '@/utils/bridge'
 import {stopAutoFanIfRunning} from '@/utils/fanControl'
 import {useConfigStore} from '@/stores/config'
+import type {
+  AdaptiveFanSectionType,
+  AdaptiveFanStatusType,
+  FanProfileType,
+  ThrmLinkSectionType,
+  ThrmLinkStateType,
+} from '@/types/config'
 
 export interface FanCurvePoint {
   temp: number
@@ -18,22 +25,25 @@ export function useFanCurveEditor() {
 
   const activeTab = ref<'CPU' | 'GPU'>('CPU')
   const cpuPoints = ref<FanCurvePoint[]>([
-    { temp: 60, speed: 1500 },
-    { temp: 80, speed: 3000 },
-    { temp: 100, speed: 5800 },
+    { temp: 30, speed: 1500 }, { temp: 55, speed: 1500 }, { temp: 60, speed: 1500 },
+    { temp: 65, speed: 2104 }, { temp: 70, speed: 2778 }, { temp: 75, speed: 3158 },
+    { temp: 80, speed: 3365 }, { temp: 86, speed: 3607 }, { temp: 91, speed: 3849 },
+    { temp: 94, speed: 4828 }, { temp: 97, speed: 5415 }, { temp: 100, speed: 5800 },
+    { temp: 110, speed: 5800 },
   ])
 
   const gpuPoints = ref<FanCurvePoint[]>([
-    { temp: 60, speed: 1500 },
-    { temp: 75, speed: 3000 },
-    { temp: 87, speed: 5800 },
+    { temp: 30, speed: 1500 }, { temp: 45, speed: 2500 }, { temp: 55, speed: 2800 },
+    { temp: 60, speed: 3000 }, { temp: 65, speed: 4000 }, { temp: 70, speed: 4800 },
+    { temp: 75, speed: 5000 }, { temp: 80, speed: 5400 }, { temp: 87, speed: 5800 },
+    { temp: 110, speed: 5800 },
   ])
   const currentPoints = computed(() =>
     activeTab.value === 'CPU' ? cpuPoints.value : gpuPoints.value,
   )
-  const currentTempRange = computed(() => (activeTab.value === 'CPU' ? [60, 100] : [60, 87]))
+  const currentTempRange = computed((): [number, number] => [30, 110])
 
-  const speedRange = [1500, 6800]
+  const speedRange: [number, number] = [0, 6800]
   const padding = { top: 40, right: 60, bottom: 40, left: 60 }
 
   const containerRef = ref<HTMLDivElement | null>(null)
@@ -64,6 +74,7 @@ export function useFanCurveEditor() {
     closeMenu()
     draggingIndex.value = null
     selectedIndex.value = null
+    void refreshCurrentTemp()
   }
 
   const checkServiceStatus = async () => {
@@ -85,7 +96,7 @@ export function useFanCurveEditor() {
         Message.error(res.Message || '操作失败')
         return false
       }
-      Message.success(res.Message || (newValue ? '自动风扇控制已启用' : '自动风扇控制已停止'))
+      Message.success(newValue ? '已接管风扇：按当前曲线实时调节' : '已交还原厂温控：曲线不再生效')
       isServiceRunning.value = !!newValue
       return true
     } catch {
@@ -96,10 +107,111 @@ export function useFanCurveEditor() {
       await checkServiceStatus()
     }
   }
+  // ===== 预设方案管理 =====
+  const profiles = computed<FanProfileType[]>(() => configStore.config?.Fan?.Profiles ?? [])
+  const activeProfileName = computed(() => configStore.config?.Fan?.ActiveProfile ?? '默认')
+  const activeProfile = computed(
+    () =>
+      profiles.value.find((p) => p.Name === activeProfileName.value) ?? profiles.value[0] ?? null,
+  )
+  const profileModalVisible = ref(false)
+  const profileManageVisible = ref(false)
+  const profileNameInput = ref('')
+
+  function applyProfileToEditor() {
+    const p = activeProfile.value
+    const cpu = parseConfigPoints(p?.CpuFanCurve)
+    const gpu = parseConfigPoints(p?.GpuFanCurve)
+    if (cpu) cpuPoints.value = cpu
+    if (gpu) gpuPoints.value = gpu
+  }
+
+  async function switchProfile(name: string) {
+    if (!configStore.config || name === activeProfileName.value) return
+    configStore.config.Fan.ActiveProfile = name
+    applyProfileToEditor()
+    await configStore.saveConfig()
+    Message.success(`已切换到方案「${name}」`)
+  }
+
+  function openNewProfile() {
+    profileNameInput.value = ''
+    profileModalVisible.value = true
+  }
+
+  async function createProfile() {
+    const name = profileNameInput.value.trim()
+    if (!name) {
+      Message.warning('请输入方案名称')
+      return
+    }
+    if (!configStore.config) return
+    if (configStore.config.Fan.Profiles.some((p) => p.Name === name)) {
+      Message.warning('方案名称已存在')
+      return
+    }
+    configStore.config.Fan.Profiles.push({
+      Name: name,
+      CpuFanCurve: cpuPoints.value.map((p) => ({ ...p })),
+      GpuFanCurve: gpuPoints.value.map((p) => ({ ...p })),
+    })
+    configStore.config.Fan.ActiveProfile = name
+    profileModalVisible.value = false
+    await configStore.saveConfig()
+    Message.success(`已新建方案「${name}」，复制了当前曲线`)
+  }
+
+  async function removeProfile(name: string) {
+    if (!configStore.config) return
+    const list = configStore.config.Fan.Profiles
+    if (list.length <= 1) {
+      Message.warning('至少保留一个方案')
+      return
+    }
+    const idx = list.findIndex((p) => p.Name === name)
+    if (idx < 0) return
+    list.splice(idx, 1)
+    if (configStore.config.Fan.ActiveProfile === name)
+      configStore.config.Fan.ActiveProfile = list[0]!.Name
+    applyProfileToEditor()
+    await configStore.saveConfig()
+    Message.success(`已删除方案「${name}」`)
+  }
+
+  async function handleSaveProfile() {
+    if (!configStore.config || !activeProfile.value) return
+    activeProfile.value.CpuFanCurve = cpuPoints.value.map((p) => ({ ...p }))
+    activeProfile.value.GpuFanCurve = gpuPoints.value.map((p) => ({ ...p }))
+    await configStore.saveConfig()
+    Message.success('曲线已保存')
+  }
+
+  function resetProfileCurve() {
+    cpuPoints.value = [
+      { temp: 30, speed: 1500 }, { temp: 55, speed: 1500 }, { temp: 60, speed: 1500 },
+      { temp: 65, speed: 2104 }, { temp: 70, speed: 2778 }, { temp: 75, speed: 3158 },
+      { temp: 80, speed: 3365 }, { temp: 86, speed: 3607 }, { temp: 91, speed: 3849 },
+      { temp: 94, speed: 4828 }, { temp: 97, speed: 5415 }, { temp: 100, speed: 5800 },
+      { temp: 110, speed: 5800 },
+    ]
+    gpuPoints.value = [
+      { temp: 30, speed: 1500 }, { temp: 45, speed: 2500 }, { temp: 55, speed: 2800 },
+      { temp: 60, speed: 3000 }, { temp: 65, speed: 4000 }, { temp: 70, speed: 4800 },
+      { temp: 75, speed: 5000 }, { temp: 80, speed: 5400 }, { temp: 87, speed: 5800 },
+      { temp: 110, speed: 5800 },
+    ]
+    Message.success('已恢复默认曲线，点「保存」生效')
+  }
+
   watch(
     [cpuPoints, gpuPoints],
     () => {
       if (!configStore.config) return
+      const p = activeProfile.value
+      if (p) {
+        p.CpuFanCurve = cpuPoints.value
+        p.GpuFanCurve = gpuPoints.value
+      }
       configStore.config.Fan.CpuFanCurve = cpuPoints.value
       configStore.config.Fan.GpuFanCurve = gpuPoints.value
       configStore.debouncedSave()
@@ -174,7 +286,379 @@ export function useFanCurveEditor() {
     const validData = cleanData.filter(
       (p: FanCurvePoint) => !isNaN(p.temp) && !isNaN(p.speed) && p.temp > 0,
     )
-    return validData.length > 0 ? validData : null
+    if (validData.length === 0) return null
+
+    // 旧配置曲线只到 60~100℃, 坐标轴是 30~110℃ 时两端会留白。
+    // 用首尾转速水平延伸到全轴, 保持原有控制逻辑不变。
+    const sorted = [...validData].sort((a, b) => a.temp - b.temp)
+    if (sorted[0]!.temp > 30) sorted.unshift({ temp: 30, speed: sorted[0]!.speed })
+    if (sorted[sorted.length - 1]!.temp < 110)
+      sorted.push({ temp: 110, speed: sorted[sorted.length - 1]!.speed })
+    return sorted
+  }
+
+  // ===== 自适应学习优化 =====
+  const adaptiveState = ref<AdaptiveFanStatusType | null>(null)
+  const adaptiveLoading = ref(false)
+  let adaptiveTimer: ReturnType<typeof setInterval> | null = null
+
+  const adaptiveConfig = computed(() => configStore.config?.Fan?.Adaptive)
+
+  /** 面板展示用: 补齐默认值, 避免旧后端缺字段时模板崩 */
+  const ADAPTIVE_DEFAULTS: AdaptiveFanSectionType = {
+    Enabled: false,
+    CpuTargetLow: 72,
+    CpuTargetHigh: 82,
+    GpuTargetLow: 68,
+    GpuTargetHigh: 78,
+    MaxOffsetRpm: 1200,
+    HardLimitTemp: 93,
+    PersistLearning: true,
+    LearnMode: 'balanced',
+    TargetTemp: 80,
+  }
+
+  const adaptiveForm = computed<AdaptiveFanSectionType>(() => ({
+    ...ADAPTIVE_DEFAULTS,
+    ...(adaptiveConfig.value ?? {}),
+  }))
+
+  type AdaptiveNumericKey =
+    | 'CpuTargetLow'
+    | 'CpuTargetHigh'
+    | 'GpuTargetLow'
+    | 'GpuTargetHigh'
+    | 'MaxOffsetRpm'
+    | 'HardLimitTemp'
+
+  function onAdaptiveFieldChange(key: AdaptiveNumericKey, value: number | undefined) {
+    if (value === undefined || value === null || Number.isNaN(value)) return
+    updateAdaptiveConfig({ [key]: Math.round(value) } as Partial<AdaptiveFanSectionType>)
+  }
+
+  const adaptiveEnabled = computed({
+    get: () => !!adaptiveConfig.value?.Enabled,
+    set: (val: boolean) => {
+      const cfg = adaptiveConfig.value
+      if (!cfg) return
+      cfg.Enabled = val
+      configStore.debouncedSave()
+      void refreshAdaptive()
+    },
+  })
+
+  const learnMode = computed({
+    get: () => adaptiveForm.value.LearnMode,
+    set: (v: string) => updateAdaptiveConfig({ LearnMode: v }),
+  })
+
+  const targetTemp = computed({
+    get: () => adaptiveForm.value.TargetTemp,
+    set: (v: number) => updateAdaptiveConfig({ TargetTemp: Math.round(v) }),
+  })
+
+  function onTargetTempChange(v: unknown) {
+    if (typeof v !== 'number' || Number.isNaN(v)) return
+    targetTemp.value = Math.round(v)
+  }
+
+  const activeAdaptive = computed(() =>
+    activeTab.value === 'CPU' ? adaptiveState.value?.Cpu : adaptiveState.value?.Gpu,
+  )
+
+  // 当前温度指针
+  const currentTemp = ref<number | null>(null)
+  let tempTimer: ReturnType<typeof setInterval> | null = null
+
+  async function refreshCurrentTemp() {
+    try {
+      const res =
+        activeTab.value === 'CPU'
+          ? await CPU.GetCPUThermometer()
+          : await NvidiaGpu.GetGpuTemperature()
+      currentTemp.value =
+        res.Success && typeof res.Data === 'number' && res.Data > 0
+          ? Math.round(res.Data)
+          : null
+    } catch {
+      currentTemp.value = null
+    }
+  }
+
+  const currentTempX = computed(() =>
+    currentTemp.value === null ? null : safeMapX(currentTemp.value),
+  )
+
+  /** 目标温度带在坐标系中的矩形 (仅学习开启时绘制) */
+  const adaptiveBand = computed(() => {
+    if (!adaptiveEnabled.value) return null
+    const range = currentTempRange.value
+    const t = targetTemp.value
+    const low = Math.max(range[0]!, Math.min(t - 10, range[1]!))
+    const high = Math.max(range[0]!, Math.min(t, range[1]!))
+    if (high - low < 1) return null
+    const x1 = safeMapX(low)
+    const x2 = safeMapX(high)
+    return {
+      x: Math.min(x1, x2),
+      y: padding.top,
+      width: Math.abs(x2 - x1),
+      height: Math.max(0, height.value - padding.top - padding.bottom),
+    }
+  })
+
+  /** 原曲线在某温度下的插值转速 (与 C# CalculateFanSpeed 保持一致) */
+  function curveRpmAt(points: FanCurvePoint[], temp: number): number {
+    if (points.length === 0) return 0
+    const sorted = [...points].sort((a, b) => a.temp - b.temp)
+    const first = sorted[0]!
+    const last = sorted[sorted.length - 1]!
+    if (temp <= first.temp) return first.speed
+    if (temp >= last.temp) return last.speed
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const p1 = sorted[i]!
+      const p2 = sorted[i + 1]!
+      if (temp >= p1.temp && temp <= p2.temp) {
+        const ratio = (temp - p1.temp) / (p2.temp - p1.temp)
+        return p1.speed + (p2.speed - p1.speed) * ratio
+      }
+    }
+    return last.speed
+  }
+
+  /** 学习后的等效曲线: 原曲线 + 学到的修正 (按最大修正量限幅) */
+  const adaptiveLearnedLine = computed(() => {
+    const state = activeAdaptive.value
+    const pts: { temp: number; speed: number; delta: number }[] = []
+    if (!state?.Enabled) return pts
+
+    const maxOffset = state.MaxOffsetRpm || 0
+    for (const bin of state.Bins ?? []) {
+      if (bin.Samples < 2) continue
+      const base = curveRpmAt(currentPoints.value, bin.Temp)
+      const delta = Math.max(-maxOffset, Math.min(bin.Rpm - base, maxOffset))
+      if (Math.abs(delta) < 40) continue
+      pts.push({
+        temp: bin.Temp,
+        speed: Math.max(speedRange[0]!, Math.min(base + delta, speedRange[1]!)),
+        delta: Math.round(delta),
+      })
+    }
+    return pts.sort((a, b) => a.temp - b.temp)
+  })
+
+  const adaptiveLearnedPoints = computed(() =>
+    adaptiveLearnedLine.value.map((p) => `${safeMapX(p.temp)},${safeMapY(p.speed)}`).join(' '),
+  )
+
+  // ==================== 曲线悬停读数 ====================
+  const hoverTemp = ref<number | null>(null)
+
+  /** 学习曲线在该温度附近的修正量 (取最近分箱, 超过 3℃ 视为该处无学习数据) */
+  function learnedDeltaAt(temp: number): number | null {
+    if (adaptiveLearnedLine.value.length === 0) return null
+    let best: { temp: number; delta: number } | null = null
+    for (const p of adaptiveLearnedLine.value) {
+      if (!best || Math.abs(p.temp - temp) < Math.abs(best.temp - temp)) {
+        best = { temp: p.temp, delta: p.delta }
+      }
+    }
+    if (!best || Math.abs(best.temp - temp) > 3) return null
+    return best.delta
+  }
+
+  const hoverInfo = computed(() => {
+    const t = hoverTemp.value
+    if (t === null) return null
+    const base = Math.round(curveRpmAt(currentPoints.value, t))
+    const delta = learnedDeltaAt(t)
+    const learned =
+      delta === null
+        ? null
+        : Math.round(Math.max(speedRange[0]!, Math.min(base + delta, speedRange[1]!)))
+    return {
+      temp: t,
+      base,
+      learned,
+      delta,
+      x: safeMapX(t),
+      baseY: safeMapY(base),
+      learnedY: learned === null ? null : safeMapY(learned),
+    }
+  })
+
+  const hoverTooltipStyle = computed(() => {
+    const info = hoverInfo.value
+    if (!info) return {}
+    const flip = info.x > width.value - 230
+    return {
+      left: `${flip ? info.x - 186 : info.x + 16}px`,
+      top: `${padding.top - 8}px`,
+    }
+  })
+
+  function updateHover(e: MouseEvent) {
+    if (!containerRef.value) return
+    const rect = containerRef.value.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const y = e.clientY - rect.top
+    const range = currentTempRange.value
+    if (
+      x < padding.left - 6 ||
+      x > width.value - padding.right + 6 ||
+      y < padding.top - 20 ||
+      y > height.value - padding.bottom + 6
+    ) {
+      hoverTemp.value = null
+      return
+    }
+    const t = Math.max(range[0]!, Math.min(unmapX(x), range[1]!))
+    hoverTemp.value = Math.round(t)
+  }
+
+  /** 学习偏移摘要: 取偏差最大的 4 个分箱显示 */
+  const learnedOffsets = computed(() =>
+    adaptiveLearnedLine.value
+      .map((p) => ({ temp: p.temp, delta: p.delta }))
+      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+      .slice(0, 4),
+  )
+
+  const adaptiveSummary = computed(() => {
+    const state = activeAdaptive.value
+    return {
+      bins: state?.LearnedBinCount ?? 0,
+      maturity: state?.Maturity ?? 0,
+      samples: state?.TotalSamples ?? 0,
+      offset: state?.CurrentOffsetRpm ?? 0,
+      updated: state?.LastUpdateUtc ?? '',
+    }
+  })
+
+  async function refreshAdaptive() {
+    try {
+      const res = await AutoFanControl.GetAdaptiveState()
+      if (res.Success && res.Data) adaptiveState.value = res.Data
+    } catch (e) {
+      console.error('Failed to read adaptive fan state:', e)
+    }
+  }
+
+  function updateAdaptiveConfig(patch: Partial<AdaptiveFanSectionType>) {
+    const cfg = adaptiveConfig.value
+    if (!cfg) return
+    Object.assign(cfg, patch)
+    configStore.debouncedSave()
+    void refreshAdaptive()
+  }
+
+  // ===== THRM 双向联动 =====
+  const thrmState = ref<ThrmLinkStateType | null>(null)
+  const thrmBusy = ref(false)
+  let thrmTimer: ReturnType<typeof setInterval> | null = null
+
+  const thrmConfig = computed(() => configStore.config?.Fan?.ThrmLink)
+  const THRM_DEFAULTS: ThrmLinkSectionType = {
+    Enabled: false,
+    SyncTargetTemp: true,
+    SyncLearnMode: true,
+    SyncCurve: true,
+    SyncAutoControl: false,
+    PollIntervalMs: 2000,
+    PreferredSource: 'jiaolong',
+  }
+  const thrmForm = computed<ThrmLinkSectionType>(() => ({
+    ...THRM_DEFAULTS,
+    ...(thrmConfig.value ?? {}),
+  }))
+
+  const thrmEnabled = computed({
+    get: () => !!thrmConfig.value?.Enabled,
+    set: async (val: boolean) => {
+      const cfg = thrmConfig.value
+      if (!cfg) return
+      cfg.Enabled = val
+      await configStore.saveConfig()
+      try {
+        const res = val ? await ThrmLink.Start() : await ThrmLink.Stop()
+        if (!res.Success) Message.error(res.Message || '联动服务切换失败')
+      } catch {
+        Message.error('联动服务切换失败，请检查日志')
+      }
+      await refreshThrmState()
+    },
+  })
+
+  /** 配置里 Enabled=true 但进程刚启动时, 补启动联动循环 */
+  async function ensureThrmLoopRunning() {
+    if (!thrmConfig.value?.Enabled) return
+    try {
+      const res = await ThrmLink.IsRunning()
+      if (res.Success && !res.Data) await ThrmLink.Start()
+    } catch {
+      // 后端未就绪时忽略, 下次轮询再试
+    }
+  }
+
+  async function refreshThrmState() {
+    try {
+      const res = await ThrmLink.GetState()
+      if (res.Success && res.Data) thrmState.value = res.Data
+    } catch (e) {
+      console.error('Failed to read THRM state:', e)
+    }
+  }
+
+  function updateThrmConfig(patch: Partial<ThrmLinkSectionType>) {
+    const cfg = thrmConfig.value
+    if (!cfg) return
+    Object.assign(cfg, patch)
+    configStore.debouncedSave()
+  }
+
+  async function handleThrmAction(action: 'test' | 'push' | 'pull') {
+    thrmBusy.value = true
+    try {
+      const res =
+        action === 'test'
+          ? await ThrmLink.TestConnection()
+          : action === 'push'
+            ? await ThrmLink.PushToThrm()
+            : await ThrmLink.PullFromThrm()
+
+      if (res.Success) {
+        Message.success(res.Message || (action === 'test' ? '连接正常' : '同步完成'))
+        if (action !== 'test') {
+          await configStore.fetchConfig(true)
+          cpuPoints.value = []
+          applyProfileToEditor()
+        }
+      } else {
+        Message.error(res.Message || '操作失败')
+      }
+    } catch {
+      Message.error('操作失败，请检查 THRM 是否运行')
+    } finally {
+      thrmBusy.value = false
+      await refreshThrmState()
+    }
+  }
+
+  async function handleResetAdaptive() {
+    adaptiveLoading.value = true
+    try {
+      const res = await AutoFanControl.ResetAdaptive()
+      if (res.Success) {
+        Message.success(res.Message || '学习数据已重置')
+        await refreshAdaptive()
+      } else {
+        Message.error(res.Message || '重置失败')
+      }
+    } catch {
+      Message.error('重置失败，请检查日志')
+    } finally {
+      adaptiveLoading.value = false
+    }
   }
 
   onMounted(async () => {
@@ -194,18 +678,31 @@ export function useFanCurveEditor() {
       if (!configStore.config) {
         await configStore.fetchConfig()
       }
-      const advancedConfig = configStore.config?.Fan
-      const parsedCpu = parseConfigPoints(advancedConfig?.CpuFanCurve)
-      if (parsedCpu) cpuPoints.value = parsedCpu
-      const parsedGpu = parseConfigPoints(advancedConfig?.GpuFanCurve)
-      if (parsedGpu) gpuPoints.value = parsedGpu
+      applyProfileToEditor()
     } catch (e) {
       console.error(e)
     }
+
+    await refreshAdaptive()
+    await refreshCurrentTemp()
+    await ensureThrmLoopRunning()
+    await refreshThrmState()
+    if (adaptiveTimer) clearInterval(adaptiveTimer)
+    adaptiveTimer = setInterval(() => void refreshAdaptive(), 3000)
+    if (tempTimer) clearInterval(tempTimer)
+    tempTimer = setInterval(() => void refreshCurrentTemp(), 2000)
+    if (thrmTimer) clearInterval(thrmTimer)
+    thrmTimer = setInterval(() => void refreshThrmState(), 2000)
   })
 
   onUnmounted(() => {
     resizeObserver?.disconnect()
+    if (adaptiveTimer) clearInterval(adaptiveTimer)
+    adaptiveTimer = null
+    if (tempTimer) clearInterval(tempTimer)
+    tempTimer = null
+    if (thrmTimer) clearInterval(thrmTimer)
+    thrmTimer = null
   })
 
   function onDragStart(index: number, e: MouseEvent) {
@@ -215,6 +712,7 @@ export function useFanCurveEditor() {
   }
 
   function onSvgMouseMove(e: MouseEvent) {
+    updateHover(e)
     if (draggingIndex.value === null) return
 
     const rect = containerRef.value!.getBoundingClientRect()
@@ -240,6 +738,11 @@ export function useFanCurveEditor() {
 
   function onDragEnd() {
     draggingIndex.value = null
+  }
+
+  function onSvgMouseLeave() {
+    draggingIndex.value = null
+    hoverTemp.value = null
   }
 
   const menuStyle = computed(() => ({
@@ -358,6 +861,9 @@ export function useFanCurveEditor() {
     onDragStart,
     onSvgMouseMove,
     onDragEnd,
+    onSvgMouseLeave,
+    hoverInfo,
+    hoverTooltipStyle,
     menuStyle,
     openContextMenu,
     closeMenu,
@@ -367,5 +873,44 @@ export function useFanCurveEditor() {
     onRemoveNode,
     openEditModal,
     onEditConfirm,
+    adaptiveConfig,
+    adaptiveForm,
+    adaptiveEnabled,
+    onAdaptiveFieldChange,
+    adaptiveBand,
+    adaptiveLearnedLine,
+    adaptiveLearnedPoints,
+    adaptiveSummary,
+    adaptiveLoading,
+    updateAdaptiveConfig,
+    handleResetAdaptive,
+    refreshAdaptive,
+    profiles,
+    activeProfileName,
+    activeProfile,
+    profileModalVisible,
+    profileManageVisible,
+    profileNameInput,
+    switchProfile,
+    openNewProfile,
+    createProfile,
+    removeProfile,
+    handleSaveProfile,
+    resetProfileCurve,
+    learnMode,
+    targetTemp,
+    onTargetTempChange,
+    learnedOffsets,
+    currentTemp,
+    currentTempX,
+    refreshCurrentTemp,
+    thrmState,
+    thrmBusy,
+    thrmForm,
+    thrmEnabled,
+    updateThrmConfig,
+    handleThrmAction,
+    refreshThrmState,
+    ensureThrmLoopRunning,
   }
 }

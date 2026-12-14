@@ -48,11 +48,98 @@ export interface GpuSectionType {
   MemoryClockOffsetMhz: number
 }
 
+/** 一套风扇曲线方案 */
+export interface FanProfileType {
+  Name: string
+  CpuFanCurve: FanPoint[]
+  GpuFanCurve: FanPoint[]
+}
+
+/** THRM 双向联动设置 (与 C# ThrmLinkSection 保持一致) */
+export interface ThrmLinkSectionType {
+  Enabled: boolean
+  SyncTargetTemp: boolean
+  SyncLearnMode: boolean
+  SyncCurve: boolean
+  SyncAutoControl: boolean
+  PollIntervalMs: number
+  /** jiaolong=本机优先 / thrm=THRM 优先 */
+  PreferredSource: string
+}
+
+/** THRM 联动实时状态 */
+export interface ThrmLinkStateType {
+  Enabled: boolean
+  Connected: boolean
+  DeviceName: string
+  CpuTemp: number
+  GpuTemp: number
+  FanRpm: number
+  AutoControl: boolean
+  TargetTemp: number
+  LearningBias: string
+  ActiveProfileName: string
+  CurvePointCount: number
+  LastSyncUtc: string
+  LastError: string
+  SuccessCount: number
+  FailCount: number
+}
+
 export interface FanSectionType {
   FanCurveMerge: boolean
   ManualFanSpeed: number
   CpuFanCurve: FanPoint[]
   GpuFanCurve: FanPoint[]
+  Adaptive: AdaptiveFanSectionType
+  ThrmLink: ThrmLinkSectionType
+  ActiveProfile: string
+  Profiles: FanProfileType[]
+}
+
+/** 自适应学习优化设置 (与 C# AdaptiveFanSection 保持一致) */
+export interface AdaptiveFanSectionType {
+  Enabled: boolean
+  CpuTargetLow: number
+  CpuTargetHigh: number
+  GpuTargetLow: number
+  GpuTargetHigh: number
+  MaxOffsetRpm: number
+  HardLimitTemp: number
+  PersistLearning: boolean
+  /** cool=偏散热 / balanced=均衡 / quiet=偏静音 */
+  LearnMode: string
+  /** 稳态目标温度上限 (℃) */
+  TargetTemp: number
+}
+
+/** 单个分箱的学习结果 */
+export interface LearnedBinType {
+  Temp: number
+  Rpm: number
+  Samples: number
+}
+
+/** 单风扇学习状态 (AutoFan.GetAdaptiveState().Data.Cpu / .Gpu) */
+export interface AdaptiveFanStateType {
+  Enabled: boolean
+  TargetLow: number
+  TargetHigh: number
+  MaxOffsetRpm: number
+  HardLimitTemp: number
+  Bins: LearnedBinType[]
+  LearnedBinCount: number
+  TotalSamples: number
+  LastUpdateUtc: string
+  Maturity: number
+  CurrentOffsetRpm: number
+}
+
+export interface AdaptiveFanStatusType {
+  Enabled: boolean
+  MaxOffsetRpm: number
+  Cpu: AdaptiveFanStateType
+  Gpu: AdaptiveFanStateType
 }
 
 export interface SmuSectionType {

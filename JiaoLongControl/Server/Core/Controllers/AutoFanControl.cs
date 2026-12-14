@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using JiaoLongControl.Server.Core.Models;
 using JiaoLongControl.Server.Core.Utils;
@@ -28,7 +29,15 @@ public class AutoFanControl : IDisposable
     private const double MaxRampUpBytePerSec = MaxRampUpRpmPerSec / RPM_UNIT_DIVISOR;
     private const double MaxRampDownBytePerSec = MaxRampDownRpmPerSec / RPM_UNIT_DIVISOR;
     private const double SharedHeatPipeSyncRatio = 0.85;
+    private const double AdaptivePersistIntervalSeconds = 120.0;
     private readonly Log Logger = Log.For<AutoFanControl>();
+
+    // 自适应学习层: CPU/GPU 各一个实例, 只叠加修正量, 不改写用户曲线
+    private readonly AdaptiveFanCurve _adaptiveCpu = new();
+    private readonly AdaptiveFanCurve _adaptiveGpu = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private double _lastTickSeconds;
+    private double _lastPersistSeconds;
 
     private readonly Dictionary<FanType, FanState> _states = new()
     {
@@ -51,10 +60,37 @@ public class AutoFanControl : IDisposable
         return new CommandResult(_isRunning, _isRunning ? "自动风扇控制正在运行" : "自动风扇控制没有在运行中", _isRunning);
     }
 
+    /// <summary>学习状态快照 (曲线编辑器叠加显示用)</summary>
+    public CommandResult GetAdaptiveState()
+    {
+        var cfg = Bridge.Instance.Config.Fan.Adaptive;
+        var payload = new AdaptiveFanStatus
+        {
+            Enabled = cfg.Enabled,
+            MaxOffsetRpm = cfg.MaxOffsetRpm,
+            Cpu = _adaptiveCpu.Snapshot(),
+            Gpu = _adaptiveGpu.Snapshot(),
+        };
+        return new CommandResult(true, "获取成功", payload);
+    }
+
+    public CommandResult ResetAdaptive()
+    {
+        _adaptiveCpu.Reset();
+        _adaptiveGpu.Reset();
+        AdaptiveFanStore.Clear();
+        Logger.Info("自适应学习数据已重置");
+        return new CommandResult(true, "学习数据已重置, 已回到原始曲线");
+    }
+
     public CommandResult Start()
     {
         if (_isRunning)
             return new CommandResult(true, "自动风扇控制已经运行中");
+
+        AdaptiveFanStore.Load(_adaptiveCpu, _adaptiveGpu);
+        _lastTickSeconds = 0;
+
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
         _controlTask = Task.Factory.StartNew(
@@ -85,6 +121,8 @@ public class AutoFanControl : IDisposable
         finally
         {
             _isRunning = false;
+            if (Bridge.Instance.Config.Fan.Adaptive.PersistLearning)
+                AdaptiveFanStore.Save(_adaptiveCpu, _adaptiveGpu);
         }
         return new CommandResult(true, "自动风扇控制已停止");
     }
@@ -131,31 +169,43 @@ public class AutoFanControl : IDisposable
                             smoothedGpuTemp = UpdateSmoothedTemp(FanType.GPU, rawGpuTemp);
                     }
 
-                    int targetCpuByte = CalculateFanSpeed(smoothedCpuTemp, FanType.CPU);
-                  
+                    double dt = TickDelta();
+                    SyncAdaptiveConfig();
+
+                    int curveCpuByte = CalculateFanSpeed(smoothedCpuTemp, FanType.CPU);
+                    int appliedCpuTarget;
+                    int appliedGpuTarget = -1;
+
                     if (Bridge.Instance.Config.Fan.FanCurveMerge)
                     {
                         int targetByte = smoothedGpuTemp.HasValue
-                            ? Math.Max(targetCpuByte, CalculateFanSpeed(smoothedGpuTemp.Value, FanType.GPU))
-                            : targetCpuByte;
-                        ProcessAndApplyFanSpeed(FanType.CPU, targetByte);
-                        ProcessAndApplyFanSpeed(FanType.GPU, targetByte);
+                            ? Math.Max(curveCpuByte, CalculateFanSpeed(smoothedGpuTemp.Value, FanType.GPU))
+                            : curveCpuByte;
+                        appliedCpuTarget = ApplyAdaptive(smoothedCpuTemp, FanType.CPU, targetByte);
+                        appliedGpuTarget = smoothedGpuTemp.HasValue
+                            ? ApplyAdaptive(smoothedGpuTemp.Value, FanType.GPU, targetByte)
+                            : targetByte;
                     }
                     else
                     {
-                        int syncedCpuTarget = targetCpuByte;
-                        int? syncedGpuTarget = null;
+                        appliedCpuTarget = ApplyAdaptive(smoothedCpuTemp, FanType.CPU, curveCpuByte);
                         if (smoothedGpuTemp.HasValue)
                         {
-                            int targetGpuByte = CalculateFanSpeed(smoothedGpuTemp.Value, FanType.GPU);
-                            syncedCpuTarget = Math.Max(targetCpuByte, (int)(targetGpuByte * SharedHeatPipeSyncRatio));
-                            syncedGpuTarget = Math.Max(targetGpuByte, (int)(targetCpuByte * SharedHeatPipeSyncRatio));
+                            int curveGpuByte = CalculateFanSpeed(smoothedGpuTemp.Value, FanType.GPU);
+                            appliedCpuTarget = ApplyAdaptive(smoothedCpuTemp, FanType.CPU,
+                                Math.Max(curveCpuByte, (int)(curveGpuByte * SharedHeatPipeSyncRatio)));
+                            appliedGpuTarget = ApplyAdaptive(smoothedGpuTemp.Value, FanType.GPU,
+                                Math.Max(curveGpuByte, (int)(curveCpuByte * SharedHeatPipeSyncRatio)));
                         }
-
-                        ProcessAndApplyFanSpeed(FanType.CPU, syncedCpuTarget);
-                        if (syncedGpuTarget.HasValue)
-                            ProcessAndApplyFanSpeed(FanType.GPU, syncedGpuTarget.Value);
                     }
+
+                    int appliedCpuByte = ProcessAndApplyFanSpeed(FanType.CPU, appliedCpuTarget);
+                    int appliedGpuByte = appliedGpuTarget >= 0
+                        ? ProcessAndApplyFanSpeed(FanType.GPU, appliedGpuTarget)
+                        : -1;
+
+                    FeedAdaptive(dt, smoothedCpuTemp, appliedCpuByte, smoothedGpuTemp, appliedGpuByte);
+                    PersistAdaptiveIfDue();
 
                     Task.Delay(IntervalMs, token).Wait(token);
                 }
@@ -194,7 +244,7 @@ public class AutoFanControl : IDisposable
         return state.SmoothedTemp;
     }
 
-    private void ProcessAndApplyFanSpeed(FanType type, int targetSpeedByte)
+    private int ProcessAndApplyFanSpeed(FanType type, int targetSpeedByte)
     {
         FanState state;
         lock (_states) { state = _states[type]; }
@@ -216,7 +266,7 @@ public class AutoFanControl : IDisposable
         }
 
         int finalSpeedByte = (int)Math.Clamp(Math.Round(state.CurrentSpeedByte), MIN_FAN_BYTE, MAX_FAN_BYTE);
-        if (finalSpeedByte == state.LastAppliedByte) return;
+        if (finalSpeedByte == state.LastAppliedByte) return finalSpeedByte;
 
         int rpm = finalSpeedByte * RPM_UNIT_DIVISOR;
         if (type == FanType.CPU)
@@ -231,15 +281,91 @@ public class AutoFanControl : IDisposable
         }
 
         state.LastAppliedByte = finalSpeedByte;
+        return finalSpeedByte;
+    }
+
+    private double TickDelta()
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        double dt = _lastTickSeconds <= 0 ? IntervalMs / 1000.0 : now - _lastTickSeconds;
+        _lastTickSeconds = now;
+        return Math.Clamp(dt, 0.05, 5.0);
+    }
+
+    private void SyncAdaptiveConfig()
+    {
+        var cfg = Bridge.Instance.Config.Fan.Adaptive;
+        int target = cfg.TargetTemp <= 0 ? 80 : cfg.TargetTemp;
+
+        // 目标温度即稳态上限; 倾向只改变学习速度与试探幅度, 不改变上限
+        int low = target - 10;
+        int high = target;
+        double gainUp = 130, gainDown = 45, probeStep = 30, probeInterval = 75;
+        switch (cfg.LearnMode)
+        {
+            case "cool":   // 偏散热: 加转更果断, 少试探降噪
+                gainUp = 200; gainDown = 25; probeStep = 15; low = target - 8;
+                break;
+            case "quiet":  // 偏静音: 降速更积极, 加转更保守
+                gainUp = 90; gainDown = 80; probeStep = 50; low = target - 14;
+                break;
+        }
+
+        _adaptiveCpu.Configure(cfg.Enabled, low, high, cfg.MaxOffsetRpm, cfg.HardLimitTemp,
+            gainUp, gainDown, probeStep, probeInterval);
+        _adaptiveGpu.Configure(cfg.Enabled, low - 4, high - 4, cfg.MaxOffsetRpm, cfg.HardLimitTemp,
+            gainUp, gainDown, probeStep, probeInterval);
+    }
+
+    /// <summary>在原曲线目标上叠加学习修正; 开关关闭时原样返回</summary>
+    private int ApplyAdaptive(float temp, FanType type, int curveTargetByte)
+    {
+        var cfg = Bridge.Instance.Config.Fan.Adaptive;
+        if (!cfg.Enabled) return curveTargetByte;
+
+        var engine = type == FanType.CPU ? _adaptiveCpu : _adaptiveGpu;
+
+        // 硬保护: 触顶直接满速 (该样本不参与学习, 见 AdaptiveFanCurve.Feed)
+        if (temp >= cfg.HardLimitTemp)
+        {
+            engine.ReportOffset(0);
+            return MAX_FAN_BYTE;
+        }
+
+        double curveRpm = curveTargetByte * (double)RPM_UNIT_DIVISOR;
+        double offset = engine.GetOffsetRpm(temp, curveRpm);
+        engine.ReportOffset(offset);
+
+        int targetByte = (int)Math.Round((curveRpm + offset) / RPM_UNIT_DIVISOR);
+        return Math.Clamp(targetByte, MIN_FAN_BYTE, MAX_FAN_BYTE);
+    }
+
+    private void FeedAdaptive(double dt, float cpuTemp, int cpuByte, float? gpuTemp, int gpuByte)
+    {
+        if (!Bridge.Instance.Config.Fan.Adaptive.Enabled) return;
+
+        if (cpuByte >= 0)
+            _adaptiveCpu.Feed(dt, cpuTemp, cpuByte * (double)RPM_UNIT_DIVISOR);
+        if (gpuTemp.HasValue && gpuByte >= 0)
+            _adaptiveGpu.Feed(dt, gpuTemp.Value, gpuByte * (double)RPM_UNIT_DIVISOR);
+    }
+
+    private void PersistAdaptiveIfDue()
+    {
+        if (!Bridge.Instance.Config.Fan.Adaptive.PersistLearning) return;
+        double now = _clock.Elapsed.TotalSeconds;
+        if (now - _lastPersistSeconds < AdaptivePersistIntervalSeconds) return;
+        _lastPersistSeconds = now;
+        AdaptiveFanStore.Save(_adaptiveCpu, _adaptiveGpu);
     }
 
     private int CalculateFanSpeed(float currentTemp, FanType type)
     {
-        var config = Bridge.Instance.Config.Fan;
-        List<FanPoint> configPoints = type == FanType.CPU ? config.CpuFanCurve : config.GpuFanCurve;
-        if (configPoints.Count == 0)
+        var profile = Bridge.Instance.Config.Fan.Active;
+        List<FanPoint> configPoints = type == FanType.CPU ? profile.CpuFanCurve : profile.GpuFanCurve;
+        if (configPoints == null || configPoints.Count == 0)
         {
-            return 25; 
+            return 25;
         }
         var sortedPoints = configPoints.OrderBy(p => p.temp).ToList();
         double targetRpm;

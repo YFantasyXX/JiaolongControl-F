@@ -48,7 +48,7 @@ public static class ConfigSerializer
         {
             var yaml = File.ReadAllText(ConfigPath);
             yaml = MigrateLegacyKeys(yaml);
-            return Deserializer.Deserialize<JiaoLongConfig>(yaml) ?? new JiaoLongConfig();
+            return MigrateFanProfiles(Deserializer.Deserialize<JiaoLongConfig>(yaml) ?? new JiaoLongConfig());
         }
         catch (Exception)
         {
@@ -56,9 +56,9 @@ public static class ConfigSerializer
             {
                 try
                 {
-                    var yaml = File.ReadAllText(BackupPath);
-                    yaml = MigrateLegacyKeys(yaml);
-                    return Deserializer.Deserialize<JiaoLongConfig>(yaml) ?? new JiaoLongConfig();
+                var yaml = File.ReadAllText(BackupPath);
+                yaml = MigrateLegacyKeys(yaml);
+                return MigrateFanProfiles(Deserializer.Deserialize<JiaoLongConfig>(yaml) ?? new JiaoLongConfig());
                 }
                 catch
                 {
@@ -75,6 +75,55 @@ public static class ConfigSerializer
         return yaml.Replace(
             "BootSetRyzenSumCurveOptimizerAll:",
             "BootSetRyzenSmuCurveOptimizerAll:");
+    }
+
+    /// <summary>
+    /// 旧配置只有 Fan.CpuFanCurve/GpuFanCurve, 没有方案列表。
+    /// 首次加载时包装成名为"默认"的方案, 避免升级后曲线丢失。
+    /// </summary>
+    private static JiaoLongConfig MigrateFanProfiles(JiaoLongConfig config)
+    {
+        try
+        {
+            var fan = config.Fan;
+            fan.CpuFanCurve ??= new List<Models.FanPoint>();
+            fan.GpuFanCurve ??= new List<Models.FanPoint>();
+            fan.Profiles ??= new List<Models.FanProfile>();
+
+            if (fan.Profiles.Count == 0)
+            {
+                fan.Profiles.Add(new Models.FanProfile
+                {
+                    Name = "默认",
+                    CpuFanCurve = new List<Models.FanPoint>(fan.CpuFanCurve),
+                    GpuFanCurve = new List<Models.FanPoint>(fan.GpuFanCurve),
+                });
+                fan.ActiveProfile = "默认";
+                return config;
+            }
+
+            // 已有默认方案但 yaml 覆盖了旧字段 -> 说明是升级场景, 用旧曲线覆盖默认方案
+            var first = fan.Profiles[0];
+            if (fan.CpuFanCurve.Count > 0 && !SameCurve(first.CpuFanCurve, fan.CpuFanCurve))
+                first.CpuFanCurve = new List<Models.FanPoint>(fan.CpuFanCurve);
+            if (fan.GpuFanCurve.Count > 0 && !SameCurve(first.GpuFanCurve, fan.GpuFanCurve))
+                first.GpuFanCurve = new List<Models.FanPoint>(fan.GpuFanCurve);
+        }
+        catch
+        {
+            // 迁移失败时保留原配置, 不阻断启动
+        }
+        return config;
+    }
+
+    private static bool SameCurve(List<Models.FanPoint> a, List<Models.FanPoint> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i].temp != b[i].temp || a[i].speed != b[i].speed) return false;
+        }
+        return true;
     }
 
     public static void Save(JiaoLongConfig config)

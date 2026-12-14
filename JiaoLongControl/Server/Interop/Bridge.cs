@@ -48,6 +48,7 @@ namespace JiaoLongControl.Server.Interop
         public RyzenSmuController RyzenSmu { get; } = new();
         public SystemInfoController SystemInfo { get; } = new();
         public OsdController Osd { get; } = new();
+        public ThrmLinkController ThrmLink { get; } = new();
 
         public void Dispose()
         {
@@ -56,6 +57,7 @@ namespace JiaoLongControl.Server.Interop
             FlushIfDirty();
             Fan.Dispose();
             AutoFan.Dispose();
+            ThrmLink.Dispose();
             KeyboardGradient.Dispose();
             RyzenSmu.Dispose();
             NvidiaGpu.Dispose();

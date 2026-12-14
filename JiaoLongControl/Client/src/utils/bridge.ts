@@ -161,6 +161,17 @@ export interface BridgeApi {
     Start(): HostBridgePromise<void>
     Stop(): HostBridgePromise<void>
     IsRunning(): HostBridgePromise<boolean>
+    GetAdaptiveState(): HostBridgePromise<import('@/types/config').AdaptiveFanStatusType>
+    ResetAdaptive(): HostBridgePromise<void>
+  }
+  ThrmLink: {
+    Start(): HostBridgePromise<void>
+    Stop(): HostBridgePromise<void>
+    IsRunning(): HostBridgePromise<boolean>
+    GetState(): HostBridgePromise<import('@/types/config').ThrmLinkStateType>
+    TestConnection(): HostBridgePromise<string>
+    PushToThrm(): HostBridgePromise<void>
+    PullFromThrm(): HostBridgePromise<void>
   }
   KeyboardGradient: {
     Start(): HostBridgePromise<void>
@@ -363,6 +374,18 @@ export const AutoFanControl = {
   Start: () => call(raw.AutoFan.Start()),
   Stop: () => call(raw.AutoFan.Stop()),
   IsRunning: () => call(raw.AutoFan.IsRunning()),
+  GetAdaptiveState: () => call(raw.AutoFan.GetAdaptiveState()),
+  ResetAdaptive: () => call(raw.AutoFan.ResetAdaptive()),
+}
+
+export const ThrmLink = {
+  Start: () => call(raw.ThrmLink.Start()),
+  Stop: () => call(raw.ThrmLink.Stop()),
+  IsRunning: () => call(raw.ThrmLink.IsRunning()),
+  GetState: () => call(raw.ThrmLink.GetState()),
+  TestConnection: () => call(raw.ThrmLink.TestConnection()),
+  PushToThrm: () => call(raw.ThrmLink.PushToThrm()),
+  PullFromThrm: () => call(raw.ThrmLink.PullFromThrm()),
 }
 
 export const KeyboardGradient = {

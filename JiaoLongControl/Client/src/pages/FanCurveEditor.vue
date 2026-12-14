@@ -4,9 +4,52 @@
       <div>
         <h1 class="text-2xl font-bold tracking-wide">风扇曲线编辑器</h1>
         <p class="text-[13px] text-gray-500 mt-1">
-          可视化拖动调整不同核心温度下的风扇转速，支持 CPU/GPU 独立配置。
+          可视化拖动调整不同核心温度下的风扇转速，支持 CPU/GPU 独立配置与多套方案。
         </p>
       </div>
+
+      <!-- 预设方案栏 -->
+      <div class="panel-card px-4 py-3 flex flex-wrap items-center gap-2">
+        <span
+          v-for="p in profiles"
+          :key="p.Name"
+          class="profile-chip"
+          :class="{ active: p.Name === activeProfileName }"
+          @click="switchProfile(p.Name)"
+        >
+          {{ p.Name }}
+          <span
+            v-if="profiles.length > 1"
+            class="chip-close"
+            title="删除方案"
+            @click.stop="removeProfile(p.Name)"
+            >×</span
+          >
+        </span>
+        <button class="tool-btn" @click="openNewProfile">＋ 新建</button>
+        <button class="tool-btn" @click="profileManageVisible = true">⚙ 管理</button>
+
+        <div class="flex-1"></div>
+
+        <a-tooltip
+          content="开启后本程序每秒按你的曲线写一次转速，接管风扇控制；关闭则完全交还原厂 EC 温控，曲线只作预览不生效。自适应学习也只在开启时采样。"
+          position="top"
+        >
+          <span
+            class="text-[11px] text-gray-500 cursor-help border-b border-dashed border-ink/20"
+            >曲线接管</span
+          >
+        </a-tooltip>
+        <a-switch
+          :model-value="isServiceRunning"
+          :loading="serviceLoading"
+          :before-change="handleServiceToggle"
+          class="switch-purple"
+        />
+        <button class="tool-btn" @click="resetProfileCurve">↻ 重置</button>
+        <button class="save-btn" @click="handleSaveProfile">✓ 保存</button>
+      </div>
+
       <a-card class="fan-curve-card" :bordered="false" @click="closeMenu">
         <div class="header-info">
           <!-- 左侧：CPU/GPU 切换及移除设置 -->
@@ -30,23 +73,19 @@
             </a-space>
           </div>
           <div class="control-section">
-            <a-space size="medium">
-              <a-tag :color="isServiceRunning ? 'green' : 'gray'" bordered class="status-tag">
-                <template #icon>
-                  <div :class="['status-dot', { active: isServiceRunning }]"></div>
-                </template>
-                {{ isServiceRunning ? '运行中' : '已停止' }}
-              </a-tag>
-
-              <a-switch
-                v-model="isServiceRunning"
-                :loading="serviceLoading"
-                :before-change="handleServiceToggle"
-                class="switch-purple"
-              />
-            </a-space>
+            <a-tag :color="isServiceRunning ? 'green' : 'gray'" bordered class="status-tag">
+              <template #icon>
+                <div :class="['status-dot', { active: isServiceRunning }]"></div>
+              </template>
+              {{ isServiceRunning ? '曲线生效中' : '原厂温控中' }}
+            </a-tag>
           </div>
-          <div class="help-section sub-info">拖拽节点调整 / 右键管理节点</div>
+          <div class="help-section sub-info">
+            <template v-if="adaptiveSummary.bins > 0">
+              已学 {{ adaptiveSummary.bins }} 箱 · 成熟度 {{ adaptiveSummary.maturity }}%
+            </template>
+            <template v-else>拖拽节点调整 / 右键管理节点</template>
+          </div>
         </div>
         <div ref="containerRef" class="svg-container">
           <svg
@@ -55,7 +94,7 @@
             :height="height"
             @mousemove="onSvgMouseMove"
             @mouseup="onDragEnd"
-            @mouseleave="onDragEnd"
+            @mouseleave="onSvgMouseLeave"
           >
             <defs>
               <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%">
@@ -148,6 +187,63 @@
                 {{ Math.round(speedRange[0]! + ((i - 1) * (speedRange[1]! - speedRange[0]!)) / 5) }}
               </text>
             </g>
+
+            <!-- 当前温度指针 -->
+            <g v-if="currentTempX !== null" style="pointer-events: none">
+              <line
+                :x1="currentTempX"
+                :y1="padding.top - 16"
+                :x2="currentTempX"
+                :y2="height - padding.bottom"
+                stroke="#E11D48"
+                stroke-width="1.5"
+                stroke-dasharray="4 3"
+              />
+              <rect
+                :x="currentTempX - 36"
+                :y="padding.top - 36"
+                width="72"
+                height="18"
+                rx="4"
+                fill="#E11D48"
+              />
+              <text
+                :x="currentTempX"
+                :y="padding.top - 23"
+                text-anchor="middle"
+                fill="#ffffff"
+                font-size="10"
+                font-weight="bold"
+                font-family="monospace"
+              >
+                当前 {{ currentTemp }}℃
+              </text>
+            </g>
+
+            <!-- 自适应学习: 目标温度带 -->
+            <rect
+              v-if="adaptiveBand"
+              :x="adaptiveBand.x"
+              :y="adaptiveBand.y"
+              :width="adaptiveBand.width"
+              :height="adaptiveBand.height"
+              fill="rgba(16, 185, 129, 0.07)"
+              stroke="rgba(16, 185, 129, 0.3)"
+              stroke-dasharray="4 4"
+              stroke-width="1"
+            />
+            <!-- 自适应学习: 学到的等效曲线 -->
+            <polyline
+              v-if="adaptiveLearnedPoints"
+              :points="adaptiveLearnedPoints"
+              fill="none"
+              stroke="#F59E0B"
+              stroke-width="2"
+              stroke-dasharray="6 4"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              opacity="0.9"
+            />
             <polygon
               :points="polygonPoints"
               :fill="activeTab === 'CPU' ? 'url(#cpu-glow)' : 'url(#gpu-glow)'"
@@ -193,7 +289,64 @@
                 {{ p.temp }}°C / {{ p.speed }} RPM
               </text>
             </g>
+
+            <!-- 悬停读数: 竖线 + 两条曲线上的落点 -->
+            <g v-if="hoverInfo" style="pointer-events: none">
+              <line
+                :x1="hoverInfo.x"
+                :y1="padding.top"
+                :x2="hoverInfo.x"
+                :y2="height - padding.bottom"
+                stroke="rgba(148, 163, 184, 0.5)"
+                stroke-width="1"
+                stroke-dasharray="2 3"
+              />
+              <circle
+                :cx="hoverInfo.x"
+                :cy="hoverInfo.baseY"
+                r="4.5"
+                :fill="activeTab === 'CPU' ? '#8A2BE2' : '#10B981'"
+                stroke="#fff"
+                stroke-width="1.5"
+              />
+              <circle
+                v-if="hoverInfo.learnedY !== null"
+                :cx="hoverInfo.x"
+                :cy="hoverInfo.learnedY"
+                r="4"
+                fill="#F59E0B"
+                stroke="#fff"
+                stroke-width="1.5"
+              />
+            </g>
           </svg>
+
+          <div
+            v-if="hoverInfo && draggingIndex === null"
+            class="chart-tooltip"
+            :style="hoverTooltipStyle"
+          >
+            <div class="tt-title">温度：{{ hoverInfo.temp }}℃</div>
+            <div class="tt-row">
+              <span class="tt-label">学习曲线</span>
+              <span class="tt-value tt-learned">
+                {{ hoverInfo.learned === null ? '— 无学习数据' : hoverInfo.learned + ' RPM' }}
+              </span>
+            </div>
+            <div class="tt-row">
+              <span class="tt-label">基础曲线</span>
+              <span class="tt-value">{{ hoverInfo.base }} RPM</span>
+            </div>
+            <div
+              v-if="hoverInfo.delta !== null && hoverInfo.delta !== 0"
+              class="tt-row tt-divider"
+            >
+              <span class="tt-label">学习修正</span>
+              <span class="tt-value" :class="hoverInfo.delta > 0 ? 'tt-up' : 'tt-down'">
+                {{ hoverInfo.delta > 0 ? '+' : '' }}{{ hoverInfo.delta }} RPM
+              </span>
+            </div>
+          </div>
 
           <div v-else class="loading-state">
             <a-spin :size="20" />
@@ -254,6 +407,291 @@
           </a-space>
         </a-modal>
       </a-card>
+
+      <!-- ==================== 自适应学习 ==================== -->
+      <div class="panel-card p-5 space-y-4">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="text-[13px] font-semibold text-gray-200">自适应学习</h2>
+            <p class="text-[11px] text-gray-500 leading-relaxed mt-1 max-w-[780px]">
+              长时间运行后，自动微调每个温度点的目标转速，使实际温度更贴近曲线设定值。学到的偏移随时可一键重置。
+            </p>
+          </div>
+          <a-switch v-model="adaptiveEnabled" class="switch-purple" />
+        </div>
+
+        <!-- 学习倾向 -->
+        <div class="adaptive-section">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <div class="text-[12px] font-semibold text-gray-300">学习倾向</div>
+              <div class="text-[11px] text-gray-500 mt-0.5">允许学习曲线在基础曲线上下微调。</div>
+            </div>
+            <a-select v-model="learnMode" size="small" style="width: 120px">
+              <a-option value="cool">偏散热</a-option>
+              <a-option value="balanced">均衡</a-option>
+              <a-option value="quiet">偏静音</a-option>
+            </a-select>
+          </div>
+        </div>
+
+        <!-- 目标温度 -->
+        <div class="adaptive-section space-y-2">
+          <div class="text-[12px] font-semibold text-gray-300">目标温度</div>
+          <div class="text-[11px] text-gray-500">
+            学习模式会尽量把稳态温度收敛到这个上限附近。调低偏散热，调高更偏静音。
+          </div>
+          <div class="flex items-center gap-3">
+            <a-slider
+              :model-value="targetTemp"
+              :min="60"
+              :max="95"
+              :step="1"
+              class="flex-1"
+              @change="onTargetTempChange"
+            />
+            <div class="flex items-center gap-1">
+              <a-input-number
+                :model-value="targetTemp"
+                :min="60"
+                :max="95"
+                :step="1"
+                size="small"
+                style="width: 76px"
+                @change="onTargetTempChange"
+              />
+              <span class="text-[11px] text-gray-500">℃</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 学习偏移 -->
+        <div class="adaptive-section space-y-2">
+          <div class="flex items-center justify-between gap-3">
+            <div class="text-[12px] font-semibold text-gray-300">学习偏移</div>
+            <button
+              :disabled="adaptiveLoading"
+              class="text-[11px] font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] disabled:opacity-50 px-3 py-1 rounded-lg transition-all"
+              @click="handleResetAdaptive"
+            >
+              ⚙ {{ adaptiveLoading ? '重置中...' : '重置学习' }}
+            </button>
+          </div>
+          <div class="text-[11px] text-gray-500">
+            当前学习曲线相对基础曲线的主要 RPM 修正点。
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <span v-for="o in learnedOffsets" :key="o.temp" class="offset-chip">
+              {{ o.temp }}℃ {{ o.delta > 0 ? '+' : '' }}{{ o.delta }} RPM
+            </span>
+            <span v-if="learnedOffsets.length === 0" class="text-[11px] text-gray-600">
+              暂无学习数据，运行一段时间后自动出现
+            </span>
+          </div>
+        </div>
+
+        <!-- 高级参数与状态 -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px] text-gray-500">
+          <div class="flex flex-wrap items-center gap-4">
+            <a-tooltip
+              content="学习最多能把转速抬高或压低多少。1200 = 只允许在基础曲线上 ±1200 RPM 内调整，防止学飞。"
+              position="top"
+            >
+              <span class="cursor-help border-b border-dashed border-ink/20">
+                最大修正量
+                <a-input-number
+                  :model-value="adaptiveForm.MaxOffsetRpm"
+                  :min="0"
+                  :max="3000"
+                  :step="100"
+                  size="mini"
+                  style="width: 84px"
+                  @change="onAdaptiveFieldChange('MaxOffsetRpm', $event)"
+                />
+                RPM
+              </span>
+            </a-tooltip>
+            <a-tooltip
+              content="安全阈值。任一核心温度达到该值，立即无视学习结果拉满转速；该时刻的样本不参与学习。"
+              position="top"
+            >
+              <span class="cursor-help border-b border-dashed border-ink/20">
+                硬保护温度
+                <a-input-number
+                  :model-value="adaptiveForm.HardLimitTemp"
+                  :min="80"
+                  :max="105"
+                  :step="1"
+                  size="mini"
+                  style="width: 72px"
+                  @change="onAdaptiveFieldChange('HardLimitTemp', $event)"
+                />
+                ℃
+              </span>
+            </a-tooltip>
+          </div>
+          <div class="font-mono">
+            已学 {{ adaptiveSummary.bins }} 箱 · 成熟度 {{ adaptiveSummary.maturity }}% · 更新于
+            {{ adaptiveSummary.updated || '—' }}
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== THRM 双向联动 ==================== -->
+      <div class="panel-card p-5 space-y-4">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-[13px] font-semibold text-gray-200">THRM 双向联动</h2>
+              <a-tag size="small" :color="thrmState?.Connected ? 'green' : 'red'" bordered>
+                {{ thrmState?.Connected ? '已连接' : '未连接' }}
+              </a-tag>
+            </div>
+            <p class="text-[11px] text-gray-500 leading-relaxed mt-1 max-w-[800px]">
+              与飞智 BS 系列散热器控制中心双向同步。目标温度、学习倾向、激活方案曲线自动保持一致；
+              内置风扇与外置散热器按同一套策略工作。需 THRM Core 运行中且本程序以管理员身份启动。
+            </p>
+          </div>
+          <a-switch v-model="thrmEnabled" class="switch-purple" />
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2" v-if="thrmState">
+          <div class="thrm-stat">
+            <span class="thrm-stat-label">散热器</span>
+            <span class="thrm-stat-value">{{ thrmState.DeviceName || '—' }}</span>
+          </div>
+          <div class="thrm-stat">
+            <span class="thrm-stat-label">CPU / GPU</span>
+            <span class="thrm-stat-value">
+              {{ thrmState.CpuTemp || '—' }}° / {{ thrmState.GpuTemp || '—' }}°
+            </span>
+          </div>
+          <div class="thrm-stat">
+            <span class="thrm-stat-label">散热器转速</span>
+            <span class="thrm-stat-value">{{ thrmState.FanRpm || '—' }} RPM</span>
+          </div>
+          <div class="thrm-stat">
+            <span class="thrm-stat-label">THRM 目标 / 倾向</span>
+            <span class="thrm-stat-value">
+              {{ thrmState.TargetTemp || '—' }}° /
+              {{ { cooling: '散热', quiet: '静音', balanced: '均衡' }[thrmState.LearningBias] || thrmState.LearningBias || '—' }}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 text-[11px] text-gray-500">
+          <a-tooltip content="双向同步：本机目标温度 ↔ THRM 目标温度，冲突时按「冲突优先」定方向。" position="top">
+            <label class="flex items-center gap-1.5 cursor-help border-b border-dashed border-ink/20">
+              <a-checkbox
+                :model-value="thrmForm.SyncTargetTemp"
+                @change="(v: unknown) => updateThrmConfig({ SyncTargetTemp: !!v })"
+              />
+              目标温度
+            </label>
+          </a-tooltip>
+          <a-tooltip content="双向同步：偏散热/均衡/偏静音 ↔ THRM 的 learningBias。" position="top">
+            <label class="flex items-center gap-1.5 cursor-help border-b border-dashed border-ink/20">
+              <a-checkbox
+                :model-value="thrmForm.SyncLearnMode"
+                @change="(v: unknown) => updateThrmConfig({ SyncLearnMode: !!v })"
+              />
+              学习倾向
+            </label>
+          </a-tooltip>
+          <a-tooltip
+            content="双向同步：当前激活方案的 CPU 曲线 ↔ THRM 的 fanCurve。THRM 只有一条曲线，GPU 曲线不同步；超过 5000 RPM 的点会被夹到 5000。"
+            position="top"
+          >
+            <label class="flex items-center gap-1.5 cursor-help border-b border-dashed border-ink/20">
+              <a-checkbox
+                :model-value="thrmForm.SyncCurve"
+                @change="(v: unknown) => updateThrmConfig({ SyncCurve: !!v })"
+              />
+              曲线方案
+            </label>
+          </a-tooltip>
+          <a-tooltip
+            content="勾选后：本机「曲线接管」开关一开一关，就把同样的状态推给 THRM 的智能变频开关。只往 THRM 推，不会反过来改本机。"
+            position="top"
+          >
+            <label class="flex items-center gap-1.5 cursor-help border-b border-dashed border-ink/20">
+              <a-checkbox
+                :model-value="thrmForm.SyncAutoControl"
+                @change="(v: unknown) => updateThrmConfig({ SyncAutoControl: !!v })"
+              />
+              开关状态 → THRM
+            </label>
+          </a-tooltip>
+          <span class="ml-auto">
+            冲突优先
+            <a-select
+              :model-value="thrmForm.PreferredSource"
+              size="mini"
+              style="width: 100px"
+              @change="(v: unknown) => updateThrmConfig({ PreferredSource: String(v) })"
+            >
+              <a-option value="jiaolong">本机</a-option>
+              <a-option value="thrm">THRM</a-option>
+            </a-select>
+          </span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button class="tool-btn" :disabled="thrmBusy" @click="handleThrmAction('test')">
+            🔌 测试连接
+          </button>
+          <button class="tool-btn" :disabled="thrmBusy" @click="handleThrmAction('push')">
+            ↑ 推送到 THRM
+          </button>
+          <button class="tool-btn" :disabled="thrmBusy" @click="handleThrmAction('pull')">
+            ↓ 从 THRM 拉取
+          </button>
+          <span class="text-[11px] text-gray-600 font-mono ml-auto">
+            成功 {{ thrmState?.SuccessCount || 0 }} · 失败 {{ thrmState?.FailCount || 0 }}
+            <template v-if="thrmState?.LastSyncUtc"> · 上次 {{ thrmState.LastSyncUtc }}</template>
+          </span>
+        </div>
+        <div v-if="thrmState?.LastError" class="text-[11px] text-rose-400">
+          {{ thrmState.LastError }}
+        </div>
+      </div>
+
+      <!-- 新建方案弹窗 -->
+      <a-modal
+        v-model:visible="profileModalVisible"
+        title="新建风扇曲线方案"
+        :mask-closable="false"
+        @ok="createProfile"
+      >
+        <a-input
+          v-model="profileNameInput"
+          placeholder="输入方案名称（如：静音 / 性能）"
+          allow-clear
+        />
+        <p class="text-[11px] text-gray-500 mt-2">将复制当前曲线作为新方案的起点。</p>
+      </a-modal>
+
+      <!-- 管理方案弹窗 -->
+      <a-modal v-model:visible="profileManageVisible" title="管理方案" :footer="false">
+        <div class="space-y-2">
+          <div
+            v-for="p in profiles"
+            :key="p.Name"
+            class="flex items-center justify-between px-3 py-2 rounded-lg border border-ink/10"
+          >
+            <span class="text-[12px]">{{ p.Name }}</span>
+            <button
+              v-if="profiles.length > 1"
+              class="text-[11px] text-rose-400 hover:text-rose-300"
+              @click="removeProfile(p.Name)"
+            >
+              删除
+            </button>
+          </div>
+          <p class="text-[11px] text-gray-500">至少保留一个方案。</p>
+        </div>
+      </a-modal>
+
       <FanSpeed></FanSpeed>
     </div>
   </div>
@@ -294,6 +732,9 @@ const {
   onDragStart,
   onSvgMouseMove,
   onDragEnd,
+  onSvgMouseLeave,
+  hoverInfo,
+  hoverTooltipStyle,
   menuStyle,
   openContextMenu,
   closeMenu,
@@ -303,6 +744,37 @@ const {
   onRemoveNode,
   openEditModal,
   onEditConfirm,
+  adaptiveForm,
+  adaptiveEnabled,
+  adaptiveBand,
+  adaptiveLearnedPoints,
+  adaptiveSummary,
+  adaptiveLoading,
+  onAdaptiveFieldChange,
+  handleResetAdaptive,
+  profiles,
+  activeProfileName,
+  profileModalVisible,
+  profileManageVisible,
+  profileNameInput,
+  switchProfile,
+  openNewProfile,
+  createProfile,
+  removeProfile,
+  handleSaveProfile,
+  resetProfileCurve,
+  learnMode,
+  targetTemp,
+  onTargetTempChange,
+  learnedOffsets,
+  currentTemp,
+  currentTempX,
+  thrmState,
+  thrmBusy,
+  thrmForm,
+  thrmEnabled,
+  updateThrmConfig,
+  handleThrmAction,
 } = useFanCurveEditor()
 
 function onNodeContextMenu(index: number, e: MouseEvent) {
@@ -419,6 +891,64 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   }
 }
 
+/* 曲线悬停读数提示 */
+.chart-tooltip {
+  position: absolute;
+  z-index: 20;
+  min-width: 172px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(17, 19, 25, 0.95);
+  border: 1px solid color-mix(in srgb, var(--color-text-main) 12%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+
+  .tt-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    margin-bottom: 5px;
+    letter-spacing: 0.02em;
+  }
+
+  .tt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 11px;
+    line-height: 1.7;
+  }
+
+  .tt-label {
+    color: color-mix(in srgb, var(--color-text-main) 55%, transparent);
+  }
+
+  .tt-value {
+    font-family: monospace;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--color-text-main) 88%, transparent);
+  }
+
+  .tt-learned {
+    color: #f59e0b;
+  }
+
+  .tt-up {
+    color: #fb7185;
+  }
+
+  .tt-down {
+    color: #34d399;
+  }
+
+  .tt-divider {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px dashed color-mix(in srgb, var(--color-text-main) 10%, transparent);
+  }
+}
+
 .context-menu {
   position: absolute;
   z-index: 999;
@@ -487,6 +1017,128 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
 }
 :deep(.switch-purple.arco-switch-checked) {
   background-color: var(--color-accent-purple) !important;
+}
+
+.adaptive-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-text-main) 3%, transparent);
+  border: 1px solid var(--color-line-soft);
+}
+
+.adaptive-label {
+  font-size: 11px;
+  color: color-mix(in srgb, var(--color-text-main) 55%, transparent);
+  white-space: nowrap;
+}
+
+.profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line-soft);
+  background: color-mix(in srgb, var(--color-text-main) 3%, transparent);
+  color: color-mix(in srgb, var(--color-text-main) 65%, transparent);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--color-accent-purple) 40%, transparent);
+  }
+
+  &.active {
+    background: var(--color-accent-purple);
+    border-color: var(--color-accent-purple);
+    color: #fff;
+    font-weight: 600;
+  }
+}
+
+.chip-close {
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.65;
+
+  &:hover {
+    opacity: 1;
+  }
+}
+
+.tool-btn,
+.save-btn {
+  border-radius: 8px;
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+
+.tool-btn {
+  color: color-mix(in srgb, var(--color-text-main) 70%, transparent);
+  border: 1px solid var(--color-line-soft);
+  background: color-mix(in srgb, var(--color-text-main) 3%, transparent);
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--color-accent-purple) 40%, transparent);
+    color: var(--color-accent-purple);
+  }
+}
+
+.save-btn {
+  color: #fff;
+  border: 1px solid var(--color-accent-purple);
+  background: var(--color-accent-purple);
+
+  &:hover {
+    filter: brightness(1.12);
+  }
+}
+
+.adaptive-section {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--color-line-soft);
+  background: color-mix(in srgb, var(--color-text-main) 2%, transparent);
+}
+
+.thrm-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-text-main) 3%, transparent);
+  border: 1px solid var(--color-line-soft);
+}
+
+.thrm-stat-label {
+  font-size: 10px;
+  color: color-mix(in srgb, var(--color-text-main) 45%, transparent);
+}
+
+.thrm-stat-value {
+  font-size: 11px;
+  font-weight: 600;
+  font-family: monospace;
+  color: color-mix(in srgb, var(--color-text-main) 85%, transparent);
+}
+
+.offset-chip {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  background: rgba(16, 185, 129, 0.08);
+  color: #10b981;
+  font-size: 11px;
+  font-family: monospace;
 }
 
 /* "编辑转速节点"弹窗的深色皮肤在 src/style.css 全局覆写:
