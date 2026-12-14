@@ -328,6 +328,8 @@ export function useFanCurveEditor() {
     PersistLearning: true,
     LearnMode: 'balanced',
     TargetTemp: 80,
+    SpikeFilter: true,
+    SmoothLevel: 'medium',
   }
 
   const adaptiveForm = computed<AdaptiveFanSectionType>(() => ({
@@ -367,6 +369,18 @@ export function useFanCurveEditor() {
   const targetTemp = computed({
     get: () => adaptiveForm.value.TargetTemp,
     set: (v: number) => updateAdaptiveConfig({ TargetTemp: Math.round(v) }),
+  })
+
+  // 温度尖峰过滤: 默认开。关掉后传感器抖动能直接把转速带跳。
+  const spikeFilter = computed({
+    get: () => adaptiveForm.value.SpikeFilter !== false,
+    set: (v: boolean) => updateAdaptiveConfig({ SpikeFilter: v }),
+  })
+
+  // 曲线过渡平滑等级: low=灵敏 / medium=均衡 / high=平滑
+  const smoothLevel = computed({
+    get: () => adaptiveForm.value.SmoothLevel || 'medium',
+    set: (v: string) => updateAdaptiveConfig({ SmoothLevel: v }),
   })
 
   function onTargetTempChange(v: unknown) {
@@ -943,6 +957,8 @@ export function useFanCurveEditor() {
     learnMode,
     targetTemp,
     onTargetTempChange,
+    spikeFilter,
+    smoothLevel,
     learnedOffsets,
     currentTemp,
     currentTempX,

@@ -111,6 +111,10 @@ export interface AdaptiveFanSectionType {
   LearnMode: string
   /** 稳态目标温度上限 (℃) */
   TargetTemp: number
+  /** 温度尖峰过滤: 单次跳变 >12℃ 视为异常跳点, 限幅后才进平滑器 */
+  SpikeFilter: boolean
+  /** 曲线过渡平滑等级: low=灵敏 / medium=均衡 / high=平滑 */
+  SmoothLevel: string
 }
 
 /** 单个分箱的学习结果 */

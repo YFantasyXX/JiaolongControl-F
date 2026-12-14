@@ -262,6 +262,12 @@ public class AdaptiveFanSection
     [ConfigComment("目标温度 (℃): 学习会把稳态温度收敛到这个上限附近, 调低偏散热, 调高偏静音")]
     [ConfigRange(50, 100)]
     public int TargetTemp { get; set; } = 80;
+
+    [ConfigComment("温度尖峰过滤: 单次采样跳变超过 12℃ 视为异常跳点, 限幅后丢弃, 避免孤立跳点干扰学习采样与曲线响应")]
+    public bool SpikeFilter { get; set; } = true;
+
+    [ConfigComment("曲线过渡平滑等级: low=灵敏(快跟) / medium=均衡 / high=平滑(慢跟, 转速变化更柔和)")]
+    public string SmoothLevel { get; set; } = "medium";
 }
 
 public class ThrmLinkSection

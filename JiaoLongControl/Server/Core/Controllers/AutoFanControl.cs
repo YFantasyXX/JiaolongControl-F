@@ -22,8 +22,13 @@ public class AutoFanControl : IDisposable
     private const int MAX_FAN_BYTE = 68;      // 68 * 100 = 6800 RPM
     private const int MIN_FAN_BYTE = 0;       // 0 RPM
 
-    private const float AlphaUp = 0.35f;
-    private const float AlphaDown = 0.05f;
+    // 温度 EMA 系数, 由配置的平滑等级覆盖 (见 AlphasForLevel)。这里是 medium 档的默认值。
+    private const float AlphaUpDefault = 0.35f;
+    private const float AlphaDownDefault = 0.05f;
+
+    /// <summary>单次采样跳变超过这个幅度视为异常跳点 (传感器抖动/瞬时假读), 限幅后才进平滑器</summary>
+    private const float SpikeJumpC = 12.0f;
+
     private const double MaxRampUpRpmPerSec = 800.0;
     private const double MaxRampDownRpmPerSec = 150.0;
     private const double MaxRampUpBytePerSec = MaxRampUpRpmPerSec / RPM_UNIT_DIVISOR;
@@ -162,7 +167,12 @@ public class AutoFanControl : IDisposable
                         continue;
                     }
 
-                    float smoothedCpuTemp = UpdateSmoothedTemp(FanType.CPU, rawCpuTemp);
+                    var adaptiveCfg = Bridge.Instance.Config.Fan.Adaptive;
+                    float alphaUp = AlphaUpFor(adaptiveCfg.SmoothLevel);
+                    float alphaDown = AlphaDownFor(adaptiveCfg.SmoothLevel);
+
+                    float smoothedCpuTemp = UpdateSmoothedTemp(FanType.CPU, rawCpuTemp,
+                        adaptiveCfg.SpikeFilter, alphaUp, alphaDown);
 
                     float? smoothedGpuTemp = null;
                     var gpuTempResult = Bridge.Instance.NvidiaGpu.GetGpuTemperature();
@@ -170,7 +180,8 @@ public class AutoFanControl : IDisposable
                     {
                         float rawGpuTemp = Convert.ToSingle(gpuTempResult.Data);
                         if (rawGpuTemp > 0 && rawGpuTemp < 150)
-                            smoothedGpuTemp = UpdateSmoothedTemp(FanType.GPU, rawGpuTemp);
+                            smoothedGpuTemp = UpdateSmoothedTemp(FanType.GPU, rawGpuTemp,
+                                adaptiveCfg.SpikeFilter, alphaUp, alphaDown);
                     }
 
                     double dt = TickDelta();
@@ -178,7 +189,6 @@ public class AutoFanControl : IDisposable
 
                     // 硬保护要立刻满速, 不能走爬坡 (800 RPM/s 从 3000 到 6800 要将近 5 秒,
                     // 过温时这 5 秒就是风险窗口)
-                    var adaptiveCfg = Bridge.Instance.Config.Fan.Adaptive;
                     bool cpuHardLimit = adaptiveCfg.Enabled && smoothedCpuTemp >= adaptiveCfg.HardLimitTemp;
                     bool gpuHardLimit = adaptiveCfg.Enabled && smoothedGpuTemp.HasValue &&
                                         smoothedGpuTemp.Value >= adaptiveCfg.HardLimitTemp;
@@ -247,7 +257,33 @@ public class AutoFanControl : IDisposable
         }
     }
 
-    private float UpdateSmoothedTemp(FanType type, float rawTemp)
+    /// <summary>
+    /// 曲线过渡平滑等级 -> EMA 系数。
+    /// 值越大越"灵敏"(跟得快、转速变化更跳), 越小越"平滑"(转速过渡柔和但滞后)。
+    /// </summary>
+    private static float AlphaUpFor(string? level) => level switch
+    {
+        "low" => 0.60f,    // 灵敏
+        "high" => 0.15f,   // 平滑
+        _ => AlphaUpDefault, // medium
+    };
+
+    private static float AlphaDownFor(string? level) => level switch
+    {
+        "low" => 0.12f,
+        "high" => 0.03f,
+        _ => AlphaDownDefault,
+    };
+
+    /// <summary>
+    /// 温度平滑 + 尖峰过滤。
+    ///
+    /// 尖峰过滤用限幅而不是丢弃: 单次跳变超过 ±12℃ 的读数按 ±12℃ 夹住再进 EMA。
+    /// 好处是孤立跳点被吸收掉, 而真实的快速升温 (连续多拍同向) 每拍都能推进 12℃,
+    /// 不会因为"丢弃"策略把真实趋势一起卡死。
+    /// </summary>
+    private float UpdateSmoothedTemp(FanType type, float rawTemp, bool spikeFilter,
+        float alphaUp, float alphaDown)
     {
         FanState state;
         lock (_states) { state = _states[type]; }
@@ -258,7 +294,19 @@ public class AutoFanControl : IDisposable
         }
         else
         {
-            float alpha = rawTemp > state.SmoothedTemp ? AlphaUp : AlphaDown;
+            if (spikeFilter)
+            {
+                float lo = state.SmoothedTemp - SpikeJumpC;
+                float hi = state.SmoothedTemp + SpikeJumpC;
+                if (rawTemp < lo || rawTemp > hi)
+                {
+                    float clamped = Math.Clamp(rawTemp, lo, hi);
+                    Logger.Debug($"温度尖峰限幅 {type}: {rawTemp:F1}℃ -> {clamped:F1}℃");
+                    rawTemp = clamped;
+                }
+            }
+
+            float alpha = rawTemp > state.SmoothedTemp ? alphaUp : alphaDown;
             state.SmoothedTemp = (alpha * rawTemp) + ((1f - alpha) * state.SmoothedTemp);
         }
         return state.SmoothedTemp;

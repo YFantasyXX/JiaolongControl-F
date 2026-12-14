@@ -469,6 +469,46 @@
           </div>
         </div>
 
+        <!-- 温度尖峰过滤 -->
+        <div class="adaptive-section">
+          <div class="flex items-center justify-between gap-4">
+            <div class="flex items-start gap-3 min-w-0">
+              <span class="spike-icon">
+                <icon-exclamation-circle />
+              </span>
+              <div class="min-w-0">
+                <div class="text-[12px] font-semibold text-gray-300">温度尖峰过滤</div>
+                <div class="text-[11px] text-gray-500 mt-0.5 leading-relaxed">
+                  忽略单次异常跳温，避免孤立跳点干扰智能温控采样和响应。
+                </div>
+              </div>
+            </div>
+            <a-switch v-model="spikeFilter" class="switch-purple shrink-0" />
+          </div>
+        </div>
+
+        <!-- 曲线过渡平滑等级 -->
+        <div class="adaptive-section">
+          <div class="flex items-center justify-between gap-4">
+            <div class="min-w-0">
+              <div class="text-[12px] font-semibold text-gray-300">曲线过渡平滑等级</div>
+              <div class="text-[11px] text-gray-500 mt-0.5 leading-relaxed">
+                决定温度变化到转速的跟随速度。灵敏跟得快但转速变化明显，平滑则过渡柔和、略滞后。
+              </div>
+            </div>
+            <a-select v-model="smoothLevel" size="small" style="width: 120px">
+              <a-option value="low">低 · 灵敏</a-option>
+              <a-option value="medium">中 · 均衡</a-option>
+              <a-option value="high">高 · 平滑</a-option>
+            </a-select>
+          </div>
+          <div class="text-[11px] text-gray-500 mt-2 leading-relaxed">
+            <template v-if="smoothLevel === 'low'">当前：升温约 2 秒跟上，适合游戏帧数波动大、需要快速压温的场景。</template>
+            <template v-else-if="smoothLevel === 'high'">当前：升温约 12 秒跟上，转速阶梯感最弱，适合办公/影音静音。</template>
+            <template v-else>当前：升温约 4 秒跟上，兼顾压温速度与听感，日常推荐。</template>
+          </div>
+        </div>
+
         <!-- 目标温度 -->
         <div class="adaptive-section space-y-2">
           <div class="text-[12px] font-semibold text-gray-300">目标温度</div>
@@ -818,6 +858,8 @@ const {
   learnMode,
   targetTemp,
   onTargetTempChange,
+  spikeFilter,
+  smoothLevel,
   learnedOffsets,
   learnedBins,
   learnedHasDeviation,
@@ -1274,6 +1316,20 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   border-radius: 10px;
   border: 1px solid var(--color-line-soft);
   background: color-mix(in srgb, var(--color-text-main) 2%, transparent);
+}
+
+/* 尖峰过滤的提示图标: 圆形浅底 + 警告色, 比自己画 svg 省事 */
+.spike-icon {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 15px;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
 }
 
 .thrm-stat {
