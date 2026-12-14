@@ -1,0 +1,161 @@
+﻿<#
+.SYNOPSIS
+    发布 GitHub Release: 建 tag/Release 并上传 dist 下三个产物。
+
+.DESCRIPTION
+    凭据来源 (按顺序):
+      1. 参数 -Token 显式传入
+      2. 工作区根目录 .gh-token.txt (只放一行 token)
+      3. 环境变量 GH_TOKEN / GITHUB_TOKEN
+
+    因为 github.com 主站可能连不通 (代理 502), 这里只走 api.github.com 与
+    uploads.github.com, 不用 gh CLI 的 device flow。
+
+.PARAMETER Version
+    版本号, 默认读 csproj 的 AppVersion。
+
+.PARAMETER NotesFile
+    Release 说明文件, 默认 dist/RELEASE-NOTES-v{版本}.md, 不存在时用占位文本。
+
+.EXAMPLE
+    ./tools/publish-release.ps1
+#>
+param(
+    [string]$Version = "",
+    [string]$Token = "",
+    [string]$TokenFile = "",
+    [string]$NotesFile = "",
+    [switch]$Draft
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$workspace = Split-Path -Parent $repoRoot
+$project = Join-Path $repoRoot "JiaoLongControl/JiaoLongControl.csproj"
+$distDir = Join-Path $workspace "dist"
+
+$owner = "YFantasyXX"
+$repo = "JiaolongControl-F"
+$target = "windows/X86-64"
+
+if (-not $Version) {
+    $Version = (Select-String -Path $project -Pattern '<AppVersion>([^<]+)</AppVersion>').Matches[0].Groups[1].Value
+}
+if (-not $Version) { throw "读不到版本号" }
+$tag = "v$Version"
+
+# ---------- 凭据 ----------
+if (-not $Token) {
+    if (-not $TokenFile) { $TokenFile = Join-Path $workspace ".gh-token.txt" }
+    if (Test-Path $TokenFile) { $Token = (Get-Content $TokenFile -Raw).Trim() }
+}
+if (-not $Token) { $Token = $env:GH_TOKEN }
+if (-not $Token) { $Token = $env:GITHUB_TOKEN }
+if (-not $Token -or $Token.Length -lt 20) {
+    throw "没有可用 token。把 token 写到 $TokenFile (只放一行), 或用 -Token 传入。"
+}
+
+$headers = @{
+    "Authorization"        = "Bearer $Token"
+    "Accept"               = "application/vnd.github+json"
+    "X-GitHub-Api-Version" = "2022-11-28"
+    "User-Agent"           = "jiaolong-publish"
+}
+$apiBase = "https://api.github.com/repos/$owner/$repo"
+
+# PowerShell 5.1 的 -Body 字符串按 ISO-8859-1 发送 (中文被毁, 触发 422),
+# 且 -InFile 在 PATCH 上不可靠。统一转成 UTF-8 字节数组再发。
+function Invoke-GitHubJson {
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][string]$Method,
+        $Payload = $null
+    )
+    if ($null -eq $Payload) {
+        return Invoke-RestMethod -Uri $Uri -Headers $headers -Method $Method
+    }
+    $json = $Payload | ConvertTo-Json -Depth 8
+    $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+    return Invoke-RestMethod -Uri $Uri -Headers $headers -Method $Method `
+        -Body $bytes -ContentType "application/json; charset=utf-8"
+}
+
+# ---------- 校验产物 ----------
+$assets = @(
+    "JiaoLongControl-v$Version-full.zip",
+    "JiaoLongControl-v$Version-update.zip",
+    "JiaoLongControl-v${Version}_Setup.exe"
+) | ForEach-Object { Join-Path $distDir $_ }
+
+$missing = $assets | Where-Object { -not (Test-Path $_) }
+if ($missing) {
+    throw "缺少产物, 先跑 tools/pack-release.ps1 -Installer :`n  " + ($missing -join "`n  ")
+}
+
+if (-not $NotesFile) { $NotesFile = Join-Path $distDir "RELEASE-NOTES-$tag.md" }
+$notes = if (Test-Path $NotesFile) {
+    Get-Content $NotesFile -Raw
+}
+else {
+    "## $Version`n`n详见仓库 FORK-NOTES.md。"
+}
+Write-Host "[1/3] 版本 $Version, 说明 $([IO.Path]::GetFileName($NotesFile))" -ForegroundColor Cyan
+
+# ---------- 建/取 Release ----------
+$existing = $null
+try {
+    $existing = Invoke-RestMethod -Uri "$apiBase/releases/tags/$tag" -Headers $headers -Method Get
+}
+catch {
+    $existing = $null
+}
+
+if ($existing) {
+    Write-Host "[2/3] Release $tag 已存在 (id $($existing.id)), 复用" -ForegroundColor Cyan
+    $release = $existing
+    Write-Host "      说明文字保持原样 (要改请到网页编辑)" -ForegroundColor DarkGray
+}
+else {
+    $release = Invoke-GitHubJson -Uri "$apiBase/releases" -Method Post -Payload @{
+        tag_name         = $tag
+        target_commitish = $target
+        name             = "JiaoLongControl $Version"
+        body             = $notes
+        draft            = [bool]$Draft
+        prerelease       = $false
+    }
+    Write-Host "[2/3] 已创建 Release $tag (id $($release.id))" -ForegroundColor Cyan
+}
+
+$uploadUrl = ($release.upload_url -split "\{")[0]
+
+# ---------- 上传附件 ----------
+Write-Host "[3/3] 上传附件 ..." -ForegroundColor Cyan
+$current = @{}
+foreach ($a in $release.assets) { $current[$a.name] = $a }
+
+foreach ($path in $assets) {
+    $name = Split-Path $path -Leaf
+    $size = (Get-Item $path).Length
+
+    if ($current.ContainsKey($name)) {
+        if ($current[$name].size -eq $size) {
+            Write-Host "      $name 已是最新 ($([math]::Round($size/1MB,2)) MB)" -ForegroundColor DarkGray
+            continue
+        }
+        Invoke-RestMethod -Uri "$apiBase/releases/assets/$($current[$name].id)" -Headers $headers -Method Delete
+        Write-Host "      $name 旧版本已删除, 重新上传" -ForegroundColor DarkGray
+    }
+
+    $ctype = if ($name -like "*_Setup.exe") { "application/vnd.microsoft.portable-executable" } else { "application/zip" }
+    $uploaded = Invoke-RestMethod -Uri "$uploadUrl`?name=$name" -Headers $headers -Method Post `
+        -ContentType $ctype -InFile $path -TimeoutSec 1800
+    Write-Host ("      {0}  {1} MB  {2}" -f $name, [math]::Round($uploaded.size/1MB, 2), $uploaded.digest) -ForegroundColor Green
+}
+
+$final = Invoke-RestMethod -Uri "$apiBase/releases/$($release.id)" -Headers $headers -Method Get
+Write-Host ""
+Write-Host "发布完成: $($final.html_url)" -ForegroundColor Green
+Write-Host "draft=$($final.draft) prerelease=$($final.prerelease) tag=$($final.tag_name)" -ForegroundColor DarkGray
