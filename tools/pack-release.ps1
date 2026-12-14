@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     full   : publish 目录全量打包，适合首次安装 / 换机 / 跨大版本升级
-    update : 排除 config、runtimes、文档与调试文件，体积小，解压覆盖到旧版本目录即可
+    update : 排除 config、文档与调试文件，解压覆盖到旧版本目录即可
              约定：update 包绝不含 config，因此不会覆盖用户的 config.yaml 与 adaptive-fan.json
 
 .PARAMETER Build
@@ -30,7 +30,10 @@ $ProgressPreference = "SilentlyContinue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $repoRoot "JiaoLongControl/JiaoLongControl.csproj"
-$publishDir = Join-Path $repoRoot "JiaoLongControl/bin/$Platform/$Configuration/net8.0-windows10.0.19041.0/publish"
+$tfmDir = Join-Path $repoRoot "JiaoLongControl/bin/$Platform/$Configuration/net8.0-windows10.0.19041.0"
+# 自包含发布在 win-x64 子目录, 框架依赖型直接在 publish; 优先前者
+$publishDir = Join-Path $tfmDir "win-x64/publish"
+if (-not (Test-Path $publishDir)) { $publishDir = Join-Path $tfmDir "publish" }
 $distDir = Join-Path $repoRoot "../dist"
 
 # ---------- 1. 可选：先编译 ----------
@@ -75,10 +78,10 @@ $fullZip = Join-Path $distDir "JiaoLongControl-v$version-full.zip"
 New-ZipFromFiles -ZipPath $fullZip -Files $allFiles -BaseDir $publishDir
 
 # ---------- 4. 覆盖更新包 ----------
-# 排除：config（用户数据）、runtimes（.NET 依赖，只有跨大版本才变）、调试符号、文档 xml、日志
+# 唯一硬约定: 排除 config（用户配置与学习数据）, 解压覆盖不会覆盖 config.yaml / adaptive-fan.json。
+# 自包含发布后运行时 DLL 占据主要体积且随 SDK 补丁变化, 不再排除, 以免新旧运行时混装。
 $excludePatterns = @(
     '\\config\\',
-    '\\runtimes\\',
     '\.pdb$',
     '\.xml$',
     '\.log$',
@@ -114,8 +117,10 @@ if ($Installer) {
         Write-Host "[4/6] 编译安装包 ..." -ForegroundColor Cyan
         # ISCC 的 /D 传值在部分版本会被误判为第二个脚本, 这里改用环境变量, iss 内用 GetEnv 读取
         $env:JLC_VERSION = $version
+        $env:JLC_PUBLISH = $publishDir
         & $iscc (Join-Path $PSScriptRoot "installer.iss") | Out-Null
         Remove-Item Env:\JLC_VERSION -ErrorAction SilentlyContinue
+        Remove-Item Env:\JLC_PUBLISH -ErrorAction SilentlyContinue
         $setupExe = Join-Path $distDir ("JiaoLongControl-v" + $version + "_Setup.exe")
         if (Test-Path $setupExe) {
             Write-Host "      已生成 $(Split-Path $setupExe -Leaf)" -ForegroundColor DarkGray

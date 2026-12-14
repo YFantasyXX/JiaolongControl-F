@@ -10,6 +10,15 @@
         <ApplicationIcon>Server\Resources\Icons\app.ico</ApplicationIcon>
         <Configurations>Debug;Release</Configurations>
         <Platforms>x64</Platforms>
+        <!--
+          自包含发布: .NET 8 运行时随包携带, 目标机器无需预装 .NET 桌面运行时。
+          框架依赖型发布会被 apphost 拦下并弹 "You must install or update .NET" 对话框,
+          对一个从 GitHub 直接下载解压就用的工具来说不可接受。
+          代价: 发布目录约 200MB, 压缩后约 60~80MB。
+        -->
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+        <SelfContained>true</SelfContained>
+        <PublishSingleFile>false</PublishSingleFile>
         <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>
         <!--
           版本规则: 前三段永远等于上游(TheOriginalAuthor)最新发布版本, 第四段是本 fork 的修订号。
@@ -17,7 +26,7 @@
           例: 上游 10.21.16 -> 本 fork 10.21.16.1 / 10.21.16.2 ...; 上游发 10.22.0 -> 10.22.0.1
           InnoUpdater 用 Version.TryParse 比较, 支持四段, 10.21.16.1 > 10.21.16 成立。
         -->
-        <AppVersion>10.21.16.2</AppVersion>
+        <AppVersion>10.21.16.3</AppVersion>
         <UpstreamVersion>10.21.16</UpstreamVersion>
         <Version>$(AppVersion)</Version>
     </PropertyGroup>

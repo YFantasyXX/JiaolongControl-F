@@ -151,16 +151,17 @@
 
 | 包 | 内容 | 用途 |
 |---|---|---|
-| `JiaoLongControl-v{版本}-full.zip` | publish 全量（含 `runtimes/`、全部依赖 DLL） | 首次安装、换机、跨版本升级 |
-| `JiaoLongControl-v{版本}-update.zip` | 排除 `config/`、`runtimes/`、`*.pdb`、`*.xml`、`*.log` | 覆盖到旧版本目录，**不会动你的配置与学习数据** |
-| `JiaoLongControl-v{版本}_Setup.exe` | Inno Setup 安装包 | 双击安装；**也是自动更新唯一认的格式** |
+| `JiaoLongControl-v{版本}-full.zip` | publish 全量（**自包含，约 74MB**） | 首次安装、换机、跨版本升级 |
+| `JiaoLongControl-v{版本}-update.zip` | 排除 `config/`、`*.pdb`、`*.xml`、`*.log` | 覆盖到旧版本目录，**不会动你的配置与学习数据** |
+| `JiaoLongControl-v{版本}_Setup.exe` | Inno Setup 安装包（简体中文向导，约 56MB） | 双击安装；**也是自动更新唯一认的格式** |
 | `SHA256SUMS-v{版本}.txt` | 三个产物的 SHA256 与体积 | 校验下载完整性 |
 
 约定：
 
+- **自包含发布**：`RuntimeIdentifier=win-x64` + `SelfContained=true`，运行时随包携带，目标机器**不需要预装 .NET 8 桌面运行时**。代价是体积从 16MB 涨到 74MB —— 框架依赖型会被 apphost 拦下并弹 "You must install or update .NET"，对解压即用的工具不可接受
 - **update 包与安装包都不含 `config/`**，覆盖 / 升级安装不会覆盖 `config.yaml` 与 `adaptive-fan.json`，卸载时也不删
+- 安装包语言：`tools/lang/ChineseSimplified.isl`（来自 issrc 官方仓库），单语言 → 不弹语言选择框，直接进中文向导
 - 安装包文件名必须以 `_Setup.exe` 结尾 —— 这是 `InnoUpdater` 匹配 Release 附件的规则
-- 覆盖后启动报缺 DLL（跨 .NET 版本升级会出现）时，改用 full 包或安装包
 
 编译安装包需要 Inno Setup（脚本在 `tools/installer.iss`）：
 

@@ -13,7 +13,13 @@
 #define MyAppExeName "JiaoLongControl.exe"
 #define MyAppPublisher "YFantasyXX"
 #define MyAppURL "https://github.com/YFantasyXX/JiaolongControl-F"
-#define PublishDir "..\JiaoLongControl\bin\x64\Release\net8.0-windows10.0.19041.0\publish"
+
+; 发布目录: 优先用 pack-release.ps1 传入的 JLC_PUBLISH (自包含发布在 win-x64 子目录),
+; 未传时回退到自包含默认路径
+#define PublishDir GetEnv("JLC_PUBLISH")
+#if PublishDir == ""
+  #define PublishDir "..\JiaoLongControl\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
+#endif
 
 ; 版本号来源: 优先命令行 /DAppVersion=..., 否则读环境变量 JLC_VERSION (由 pack-release.ps1 设置)
 #ifndef AppVersion
@@ -62,7 +68,9 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#AppVersion}
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+; 只保留简体中文: 单语言时不会先弹语言选择框, 双击即进中文向导。
+; 需要英文界面时加回: Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "lang\ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
