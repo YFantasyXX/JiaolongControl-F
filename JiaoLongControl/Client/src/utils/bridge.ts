@@ -69,6 +69,17 @@ export interface UpdateCheckInfo {
   Reachable: boolean
 }
 
+/** Update.GetInstallProgress().Data — 下载/安装进度快照 */
+export interface InstallProgressType {
+  /** idle / downloading / launching / error */
+  State: string
+  Downloaded: number
+  Total: number
+  /** 0~100 */
+  Percent: number
+  Message: string
+}
+
 export interface VfPoint {
   Mv: number
   Mhz: number
@@ -188,6 +199,7 @@ export interface BridgeApi {
   Update: {
     Version(): HostBridgePromise<string>
     Check(): HostBridgePromise<UpdateCheckInfo>
+    GetInstallProgress(): HostBridgePromise<InstallProgressType>
     Install(useMirror?: boolean): HostBridgePromise<void>
   }
   KeyboardGradient: {
@@ -433,6 +445,7 @@ export const ThrmLink = {
 export const Update = {
   Version: () => call(raw.Update.Version()),
   Check: () => call(raw.Update.Check()),
+  GetInstallProgress: () => call(raw.Update.GetInstallProgress()),
   Install: (useMirror = false) => call(raw.Update.Install(useMirror)),
 }
 

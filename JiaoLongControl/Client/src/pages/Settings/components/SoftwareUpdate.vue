@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import {onMounted, ref} from 'vue'
+import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {Message} from '@arco-design/web-vue'
 import SettingCardComponent from '@/components/common/SettingCardComponent.vue'
 import {SystemInfo, Update} from '@/utils/bridge'
-import type {UpdateCheckInfo} from '@/utils/bridge'
+import type {InstallProgressType, UpdateCheckInfo} from '@/utils/bridge'
 
 /**
  * 软件更新: 直接读 GitHub Release, 不走启动弹窗那条 WPF 路径。
- * 只提示与安装, 不主动跳转浏览器 —— 一键装完自动重启更省事。
+ * 点「更新」后轮询后端下载进度画进度条 —— 之前只弹一句"正在安装中",
+ * 56MB 下载干等几十秒完全不知道有没有在动。
  */
 
 const checking = ref(false)
 const installing = ref(false)
 const info = ref<UpdateCheckInfo | null>(null)
 const error = ref('')
+
+// 下载/安装进度
+const progress = ref<InstallProgressType | null>(null)
+let progressTimer: number | null = null
+const PROGRESS_POLL_MS = 400
 
 async function check() {
   if (checking.value) return
@@ -38,22 +44,90 @@ async function check() {
   }
 }
 
+function stopProgressPolling() {
+  if (progressTimer !== null) {
+    window.clearInterval(progressTimer)
+    progressTimer = null
+  }
+}
+
+async function pollProgress() {
+  try {
+    const res = await Update.GetInstallProgress()
+    if (!res.Success) return
+    const p = res.Data as InstallProgressType
+    progress.value = p
+    if (p.State === 'error') {
+      installing.value = false
+      error.value = p.Message || '下载失败'
+      stopProgressPolling()
+    }
+  } catch {
+    /* 单次轮询失败忽略, 下一拍再试 */
+  }
+}
+
+function startProgressPolling() {
+  stopProgressPolling()
+  void pollProgress()
+  progressTimer = window.setInterval(pollProgress, PROGRESS_POLL_MS)
+}
+
 async function install(useMirror: boolean) {
   if (installing.value) return
   installing.value = true
+  error.value = ''
+  progress.value = {State: 'downloading', Downloaded: 0, Total: 0, Percent: 0, Message: ''}
   try {
     const res = await Update.Install(useMirror)
     if (res.Success) {
-      Message.success(res.Message || '已开始下载更新')
+      startProgressPolling()
     } else {
       Message.error(res.Message || '安装失败')
       installing.value = false
+      progress.value = null
     }
   } catch (e) {
     Message.error(e instanceof Error ? e.message : '安装失败')
     installing.value = false
+    progress.value = null
   }
 }
+
+// 进度展示
+const progressPercent = computed(() => {
+  const p = progress.value
+  if (!p) return 0
+  if (p.Total > 0) return Math.min(100, Math.round(p.Percent))
+  return 0
+})
+
+const progressStateText = computed(() => {
+  const s = progress.value?.State
+  if (s === 'launching') return '下载完成，正在启动安装程序…'
+  if (s === 'error') return '下载失败'
+  return '正在下载安装包'
+})
+
+function mb(bytes: number) {
+  return (bytes / 1048576).toFixed(1)
+}
+
+const progressSizeText = computed(() => {
+  const p = progress.value
+  if (!p) return ''
+  if (p.Total > 0) return `${mb(p.Downloaded)} / ${mb(p.Total)} MB`
+  return p.Downloaded > 0 ? `已下载 ${mb(p.Downloaded)} MB` : ''
+})
+
+const installButtonText = computed(() => {
+  if (!installing.value) return `更新到 ${info.value?.Latest ?? ''}`
+  const p = progress.value
+  if (!p) return '准备下载…'
+  if (p.State === 'launching') return '启动安装程序…'
+  if (p.Total > 0) return `下载中 ${progressPercent.value}%`
+  return '下载中…'
+})
 
 async function openReleasePage() {
   try {
@@ -65,6 +139,10 @@ async function openReleasePage() {
 
 onMounted(() => {
   void check()
+})
+
+onUnmounted(() => {
+  stopProgressPolling()
 })
 </script>
 
@@ -89,10 +167,10 @@ onMounted(() => {
         <template v-else>
           <button
             :disabled="installing"
-            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 transition-all"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-70 transition-all min-w-[112px]"
             @click="install(false)"
           >
-            {{ installing ? '准备中...' : `更新到 ${info.Latest}` }}
+            {{ installButtonText }}
           </button>
           <button
             :disabled="installing"
@@ -106,6 +184,39 @@ onMounted(() => {
       </div>
     </template>
   </setting-card-component>
+
+  <!-- 下载进度: 点更新后立刻出现, 56MB 不再干等 -->
+  <div v-if="installing && progress" class="glass-card px-5 py-3.5 -mt-1 space-y-2">
+    <div class="flex items-center justify-between gap-3 text-[11px]">
+      <span class="flex items-center gap-2 text-gray-400">
+        <span
+          class="w-1.5 h-1.5 rounded-full"
+          :class="progress.State === 'launching' ? 'bg-emerald-400' : 'bg-sky-400 animate-pulse'"
+        ></span>
+        {{ progressStateText }}
+      </span>
+      <span class="font-mono text-gray-500">
+        {{ progressSizeText }}<template v-if="progress.Total > 0"> · {{ progressPercent }}%</template>
+      </span>
+    </div>
+    <div class="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden">
+      <div
+        class="h-full rounded-full bg-gradient-to-r from-purple-500 to-indigo-400 transition-all duration-200"
+        :class="{ 'animate-pulse': progress.Total <= 0 && progress.State === 'downloading' }"
+        :style="{
+          width:
+            (progress.Total > 0
+              ? progressPercent
+              : progress.State === 'launching'
+                ? 100
+                : 8) + '%',
+        }"
+      ></div>
+    </div>
+    <div v-if="progress.Total <= 0 && progress.State === 'downloading'" class="text-[10px] text-gray-500">
+      服务器未返回文件体积，仅显示已下载量
+    </div>
+  </div>
 
   <!-- 有新版本时展开说明 -->
   <div v-if="info?.HasUpdate" class="glass-card p-5 space-y-2 -mt-1">

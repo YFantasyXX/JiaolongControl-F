@@ -24,6 +24,18 @@ namespace JiaoLongControl.Server.Core.Controllers
         private InnoUpdater.ReleaseInfo? _latest;
         private bool _installing;
 
+        // 下载进度: 由 DownloadAndRun 后台线程写, GetInstallProgress 由桥调用读
+        private sealed class InstallProgress
+        {
+            public string State { get; set; } = "idle";   // idle / downloading / launching / error
+            public long Downloaded { get; set; }
+            public long Total { get; set; }
+            public string Message { get; set; } = "";
+        }
+
+        private readonly object _progressGate = new();
+        private InstallProgress _progress = new();
+
         public string CurrentVersion
         {
             get
@@ -43,6 +55,28 @@ namespace JiaoLongControl.Server.Core.Controllers
         public CommandResult Version()
         {
             return new CommandResult(true, "获取成功", CurrentVersion);
+        }
+
+        /// <summary>
+        /// 下载/安装进度快照。前端在点「更新」后轮询它画进度条 ——
+        /// 原来点完只弹一句"正在安装中"，用户干等 56MB 下载没有任何反馈。
+        /// </summary>
+        public CommandResult GetInstallProgress()
+        {
+            lock (_progressGate)
+            {
+                double percent = _progress.Total > 0
+                    ? Math.Round(100.0 * _progress.Downloaded / _progress.Total, 1)
+                    : 0;
+                return new CommandResult(true, "获取成功", new
+                {
+                    _progress.State,
+                    _progress.Downloaded,
+                    _progress.Total,
+                    Percent = Math.Min(100, percent),
+                    _progress.Message,
+                });
+            }
         }
 
         /// <summary>检查是否有新版本 (同步封装, 供 bridge 调用)</summary>
@@ -108,6 +142,16 @@ namespace JiaoLongControl.Server.Core.Controllers
             string url = useMirror ? MirrorPrefix + info.SetupUrl : info.SetupUrl;
             string version = info.Tag;
 
+            // 重置进度, 前端立刻能拿到 0% 开始画进度条
+            lock (_progressGate)
+            {
+                _progress = new InstallProgress
+                {
+                    State = "downloading",
+                    Total = info.SetupSize > 0 ? info.SetupSize : 0,
+                };
+            }
+
             _ = Task.Run(() => DownloadAndRun(url, version));
 
             return new CommandResult(true,
@@ -123,6 +167,7 @@ namespace JiaoLongControl.Server.Core.Controllers
                 string file = Path.Combine(dir, $"JiaoLongControl-{version}-Setup.exe");
 
                 Logger.Info($"开始下载更新: {url}");
+                long done = 0;
                 using (var client = new HttpClient())
                 {
                     client.Timeout = TimeSpan.FromMinutes(30);
@@ -131,15 +176,42 @@ namespace JiaoLongControl.Server.Core.Controllers
                     using var resp = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead)
                         .GetAwaiter().GetResult();
                     resp.EnsureSuccessStatusCode();
+
+                    // 以响应头为准 (Release 上的 SetupSize 偶尔取不到), 没有就沿用列表里的体积
+                    long contentLength = resp.Content.Headers.ContentLength ?? 0;
+                    lock (_progressGate)
+                    {
+                        if (contentLength > 0) _progress.Total = contentLength;
+                        _progress.Downloaded = 0;
+                    }
+
+                    // 分块读并上报进度: CopyTo 是一次性阻塞, 前端看不到任何东西
                     using var src = resp.Content.ReadAsStream();
                     using var dst = File.Create(file);
-                    src.CopyTo(dst);
+                    var buffer = new byte[81920];
+                    int read;
+                    while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        dst.Write(buffer, 0, read);
+                        done += read;
+                        lock (_progressGate)
+                        {
+                            _progress.Downloaded = done;
+                        }
+                    }
                 }
 
                 var info = new FileInfo(file);
                 Logger.Info($"下载完成: {file} ({info.Length} 字节)");
                 if (info.Length < 1024 * 1024)
                     throw new InvalidOperationException("安装包体积异常, 可能下载被拦截");
+
+                lock (_progressGate)
+                {
+                    _progress.State = "launching";
+                    _progress.Downloaded = info.Length;
+                    if (_progress.Total <= 0) _progress.Total = info.Length;
+                }
 
                 // 用独立 cmd 先等本进程退出再跑安装包: 直接 Start 后马上 Shutdown 有竞态,
                 // 安装包启动时旧进程可能仍在, 装完自动拉起的新版本会被单实例 Mutex 拦下
@@ -163,15 +235,12 @@ namespace JiaoLongControl.Server.Core.Controllers
             {
                 _installing = false;
                 Logger.Error($"下载或启动更新失败: {ex.Message}", ex);
-                try
+
+                // 失败状态交给前端进度区展示, 不再弹 WPF MessageBox 打断用户
+                lock (_progressGate)
                 {
-                    Application.Current?.Dispatcher.Invoke(() =>
-                        MessageBox.Show($"更新失败: {ex.Message}", "更新", MessageBoxButton.OK,
-                            MessageBoxImage.Error));
-                }
-                catch
-                {
-                    // 无 UI 线程时忽略
+                    _progress.State = "error";
+                    _progress.Message = ex.Message;
                 }
             }
         }
