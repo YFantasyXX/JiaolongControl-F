@@ -65,6 +65,34 @@ namespace JiaoLongControl.Server.Core.Controllers
             return new CommandResult(true, "获取成功", cpu.Cores);
         }
 
+        /// <summary>
+        /// 物理核心按 CCD 分组的拓扑 (如 7845HX: CCD0=C00-C05, CCD1=C06-C11)。
+        /// 分组依据: Windows Die 拓扑优先, L3 缓存域兜底。
+        /// </summary>
+        public CommandResult GetCoreTopology()
+        {
+            try
+            {
+                var topo = CpuTopologyService.Read();
+                return new CommandResult(true, "获取成功", new
+                {
+                    Cores = topo.Cores,
+                    Threads = topo.Threads,
+                    Source = topo.Source,
+                    Groups = topo.Groups.Select(g => new
+                    {
+                        g.Index,
+                        g.Name,
+                        Cores = g.Cores,
+                    }).ToList(),
+                });
+            }
+            catch (Exception ex)
+            {
+                return new CommandResult(false, $"读取核心拓扑失败：{ex.Message}");
+            }
+        }
+
         /// <summary>CPU 封装功耗 (W), 来自 LibreHardwareMonitor 的 Package Power 传感器。</summary>
         public CommandResult GetCpuPower()
         {

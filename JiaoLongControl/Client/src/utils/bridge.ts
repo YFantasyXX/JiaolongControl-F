@@ -148,6 +148,29 @@ export interface OsdLockStates {
   TouchpadLock: boolean | null
 }
 
+/** CPU 物理核心按 CCD 分组的拓扑 */
+export interface CpuCoreGroupInfo {
+  Index: number
+  Name: string
+  /** 该分组包含的物理核心序号 (全局编号) */
+  Cores: number[]
+}
+
+export interface CpuTopologyInfo {
+  Cores: number
+  Threads: number
+  /** 分组来源: die / l3 / single */
+  Source: string
+  Groups: CpuCoreGroupInfo[]
+}
+
+/** THRM 设备探测结果 */
+export interface ThrmDeviceInfo {
+  /** 本机是否存在 THRM Core (管道可用) */
+  Present: boolean
+  DeviceName: string
+}
+
 /** 常用 Bridge 端点类型映射: 与 C# Server 的控制器方法保持一致 */
 export interface BridgeApi {
   CPU: {
@@ -161,6 +184,7 @@ export interface BridgeApi {
     GetPhysicalCoreCount(): HostBridgePromise<number>
     GetCpuPower(): HostBridgePromise<number>
     SetCPUTempWall(tw: number): HostBridgePromise<void>
+    GetCoreTopology(): HostBridgePromise<CpuTopologyInfo>
   }
   Fan: {
     GetFanSpeed(): HostBridgePromise<FanSpeedInfo>
@@ -209,6 +233,8 @@ export interface BridgeApi {
     TestConnection(): HostBridgePromise<string>
     PushToThrm(): HostBridgePromise<void>
     PullFromThrm(): HostBridgePromise<void>
+    DetectDevice(): HostBridgePromise<ThrmDeviceInfo>
+    SetEnabled(enabled: boolean): HostBridgePromise<void>
   }
   Update: {
     Version(): HostBridgePromise<string>
@@ -401,6 +427,8 @@ export const CPU = {
   GetPhysicalCoreCount: () =>
     cached(STATIC_TTL_MS, 'CPU.GetPhysicalCoreCount', () => call(raw.CPU.GetPhysicalCoreCount())),
   GetCpuPower: () => cached(CACHE_TTL_MS, 'CPU.GetCpuPower', () => call(raw.CPU.GetCpuPower())),
+  GetCoreTopology: () =>
+    cached(STATIC_TTL_MS, 'CPU.GetCoreTopology', () => call(raw.CPU.GetCoreTopology())),
 }
 
 export const Fan = {
@@ -455,6 +483,8 @@ export const ThrmLink = {
   TestConnection: () => call(raw.ThrmLink.TestConnection()),
   PushToThrm: () => call(raw.ThrmLink.PushToThrm()),
   PullFromThrm: () => call(raw.ThrmLink.PullFromThrm()),
+  DetectDevice: () => call(raw.ThrmLink.DetectDevice()),
+  SetEnabled: (enabled: boolean) => call(raw.ThrmLink.SetEnabled(enabled)),
 }
 
 export const Update = {

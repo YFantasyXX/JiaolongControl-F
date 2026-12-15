@@ -4,7 +4,7 @@ import EditableValue from '@/components/common/EditableValue.vue'
 
 import {computed, onMounted, ref} from 'vue'
 import {Message} from '@arco-design/web-vue'
-import {CPU, type CpuInfo, Power, RyzenSmu} from '@/utils/bridge.ts'
+import {CPU, type CpuInfo, type CpuTopologyInfo, Power, RyzenSmu} from '@/utils/bridge.ts'
 import {useConfigStore} from '@/stores/config'
 import {useSystemInfoStore} from '@/stores/systemInfo'
 import type {CpuProfileDataType} from '@/types/config'
@@ -16,6 +16,8 @@ const systemInfoStore = useSystemInfoStore()
 
 
 const cpuInfo = ref<CpuInfo | null>(null)
+/** 物理核心按 CCD 分组的拓扑 (后端 GetLogicalProcessorInformationEx 探测) */
+const coreTopology = ref<CpuTopologyInfo | null>(null)
 
 onMounted(async () => {
   try {
@@ -24,6 +26,41 @@ onMounted(async () => {
   } catch {
     // 桥接不可用时保持默认展示
   }
+  try {
+    const res = await CPU.GetCoreTopology()
+    if (res.Success && res.Data) coreTopology.value = res.Data
+  } catch {
+    // 拓扑探测失败时退回单组平铺
+  }
+})
+
+/**
+ * 核心分组: 有 CCD 拓扑就按 CCD 渲染, 否则退回单组 (所有核心平铺)。
+ * 每组内的核心编号保持全局编号 (与 SMU 分核编号一致), 不做组内重排。
+ */
+const coreGroups = computed(() => {
+  const topo = coreTopology.value
+  if (topo?.Groups?.length) {
+    return topo.Groups.map((g) => ({
+      name: g.Name,
+      cores: g.Cores,
+    }))
+  }
+  const total = cpuInfo.value?.Cores || 0
+  return [
+    {
+      name: '核心组',
+      cores: Array.from({ length: total }, (_, i) => i),
+    },
+  ]
+})
+
+/** 分组来源说明 (给用户看依据: Windows Die 拓扑 / L3 缓存域) */
+const topologySourceText = computed(() => {
+  const src = coreTopology.value?.Source
+  if (src === 'die') return '按 Windows Die 拓扑分区'
+  if (src === 'l3') return '按 L3 缓存域分区'
+  return ''
 })
 
 // 使用 computed 来简化对配置项的访问，并确保响应性
@@ -473,25 +510,39 @@ async function handleCancel() {
           </div>
         </div>
 
-        <!-- 3. 核心分布卡片 -->
+        <!-- 3. 核心分布卡片 (按 CCD 自动分区) -->
         <div
           class="panel-card space-y-3.5"
         >
           <div class="flex justify-between items-center">
             <h2 class="text-[13px] font-semibold text-gray-300">核心分布</h2>
+            <span
+              v-if="topologySourceText"
+              class="text-[10px] text-gray-500"
+              :title="topologySourceText"
+            >
+              {{ topologySourceText }}
+            </span>
           </div>
 
-          <div class="space-y-2">
-            <!-- 动态渲染所有核心 -->
-            <div class="grid grid-cols-6 gap-1.5">
-              <div
-                v-for="i in cpuInfo?.Cores || 0"
-                :key="'core' + i"
-                class="core-tile bg-purple-950/20 border border-purple-500/25 rounded-lg py-2 text-center"
-              >
-                <div class="text-[8px] text-purple-400 leading-none">C</div>
-                <div class="text-xs text-purple-300 font-bold font-mono mt-0.5">
-                  {{ String(i - 1).padStart(2, '0') }}
+          <div class="space-y-3">
+            <!-- 每个 CCD 一个分区 -->
+            <div v-for="group in coreGroups" :key="group.name" class="space-y-1.5">
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-semibold text-purple-400">{{ group.name }}</span>
+                <span class="text-[10px] text-gray-500">{{ group.cores.length }} 核</span>
+                <span class="flex-1 h-px bg-ink/[0.06]"></span>
+              </div>
+              <div class="grid grid-cols-6 gap-1.5">
+                <div
+                  v-for="c in group.cores"
+                  :key="'core' + c"
+                  class="core-tile bg-purple-950/20 border border-purple-500/25 rounded-lg py-2 text-center"
+                >
+                  <div class="text-[8px] text-purple-400 leading-none">C</div>
+                  <div class="text-xs text-purple-300 font-bold font-mono mt-0.5">
+                    {{ String(c).padStart(2, '0') }}
+                  </div>
                 </div>
               </div>
             </div>

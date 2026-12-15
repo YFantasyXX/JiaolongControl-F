@@ -5,6 +5,7 @@ import PawnIODriverMode from './Settings/components/PawnIODriverMode.vue'
 import SoftwareUpdate from './Settings/components/SoftwareUpdate.vue'
 import ThemeSetting from './Settings/components/ThemeSetting.vue'
 import BootAutoStart from './Settings/components/BootAutoStart.vue'
+import ThrmLinkSetting from './Settings/components/ThrmLinkSetting.vue'
 import {useConfigStore} from '@/stores/config'
 import {Update} from '@/utils/bridge'
 import type {JiaoLongConfigType} from '@/types/config'
@@ -121,6 +122,9 @@ const visibleCards = computed(() => {
         :description="card.description"
         :config-path="card.configPath"
       />
+
+      <!-- THRM 双向联动 (检测不到设备时可在此手动开启) -->
+      <ThrmLinkSetting key="thrmlink" />
 
       <PawnIODriverMode key="pawnio" />
 

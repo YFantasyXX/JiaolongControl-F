@@ -97,4 +97,8 @@ export const HomeCardType = [
   num: index + 1,
 }))
 
+/** 「系统设置」页在侧边栏底部, 需按标题定位 (不依赖固定序号) */
+export const SETTINGS_PAGE_NUM =
+  HomeCardType.find((item) => item.title === '设置')?.num ?? HomeCardType.length
+
 export default useStore

@@ -609,11 +609,16 @@ export function useFanCurveEditor() {
   // ===== THRM 双向联动 =====
   const thrmState = ref<ThrmLinkStateType | null>(null)
   const thrmBusy = ref(false)
+  /** 本机是否检测到 THRM Core (BS2PRO / THRM Core 在跑) */
+  const thrmDevicePresent = ref(false)
+  /** 设备探测中 (避免重复探测) */
+  const thrmDetecting = ref(false)
   let thrmTimer: ReturnType<typeof setInterval> | null = null
 
   const thrmConfig = computed(() => configStore.config?.Fan?.ThrmLink)
   const THRM_DEFAULTS: ThrmLinkSectionType = {
     Enabled: false,
+    AutoEnable: true,
     SyncTargetTemp: true,
     SyncLearnMode: true,
     SyncCurve: true,
@@ -626,20 +631,29 @@ export function useFanCurveEditor() {
     ...(thrmConfig.value ?? {}),
   }))
 
+  /** 真正执行开关动作: 改配置 + 启停后端联动循环 */
+  async function applyThrmEnabled(val: boolean) {
+    const cfg = thrmConfig.value
+    if (!cfg) return
+    cfg.Enabled = val
+    // 手动开关后即视为用户已接管: 关掉就不再自动开启
+    if (!val) cfg.AutoEnable = false
+    // 先让后端切运行态 (后端是权威), 再落盘配置。
+    // 顺序反了会被后端的 OnConfigApplied 用旧快照覆盖回来。
+    try {
+      const res = await ThrmLink.SetEnabled(val)
+      if (!res.Success) Message.error(res.Message || '联动服务切换失败')
+    } catch {
+      Message.error('联动服务切换失败，请检查日志')
+    }
+    await configStore.saveConfig()
+    await refreshThrmState()
+  }
+
   const thrmEnabled = computed({
     get: () => !!thrmConfig.value?.Enabled,
     set: async (val: boolean) => {
-      const cfg = thrmConfig.value
-      if (!cfg) return
-      cfg.Enabled = val
-      await configStore.saveConfig()
-      try {
-        const res = val ? await ThrmLink.Start() : await ThrmLink.Stop()
-        if (!res.Success) Message.error(res.Message || '联动服务切换失败')
-      } catch {
-        Message.error('联动服务切换失败，请检查日志')
-      }
-      await refreshThrmState()
+      await applyThrmEnabled(val)
     },
   })
 
@@ -654,10 +668,43 @@ export function useFanCurveEditor() {
     }
   }
 
+  /**
+   * 探测本机是否存在 THRM Core。
+   * 逻辑一: 检测到 -> 自动打开联动 (AutoEnable 允许时)
+   * 逻辑二: 没检测到 -> 提示用户去【系统设置】页自行开启
+   */
+  async function detectThrmDevice(autoEnable = true) {
+    if (thrmDetecting.value) return
+    thrmDetecting.value = true
+    try {
+      const res = await ThrmLink.DetectDevice()
+      const present = !!(res.Success && res.Data?.Present)
+      thrmDevicePresent.value = present
+
+      if (present && autoEnable && thrmForm.value.AutoEnable && !thrmConfig.value?.Enabled) {
+        await applyThrmEnabled(true)
+        Message.success('已检测到 THRM 设备，联动已自动开启')
+      }
+    } catch (e) {
+      console.error('Failed to detect THRM device:', e)
+    } finally {
+      thrmDetecting.value = false
+    }
+  }
+
   async function refreshThrmState() {
     try {
       const res = await ThrmLink.GetState()
-      if (res.Success && res.Data) thrmState.value = res.Data
+      if (res.Success && res.Data) {
+        thrmState.value = res.Data
+        if (res.Data.DevicePresent) thrmDevicePresent.value = true
+        // 后端是运行态的权威: 程序启动时若自动开启了联动, 前端配置快照还是旧的,
+        // 这里以后端状态回填, 否则开关显示「关」但其实在跑
+        const cfg = thrmConfig.value
+        if (cfg && cfg.Enabled !== res.Data.Enabled) {
+          cfg.Enabled = res.Data.Enabled
+        }
+      }
     } catch (e) {
       console.error('Failed to read THRM state:', e)
     }
@@ -741,6 +788,8 @@ export function useFanCurveEditor() {
     await refreshCurrentTemp()
     await ensureThrmLoopRunning()
     await refreshThrmState()
+    // 探测本机是否有 THRM: 有则自动开联动, 没有则提示去系统设置页自行开启
+    await detectThrmDevice()
     if (adaptiveTimer) clearInterval(adaptiveTimer)
     adaptiveTimer = setInterval(() => void refreshAdaptive(), 3000)
     if (tempTimer) clearInterval(tempTimer)
@@ -967,6 +1016,9 @@ export function useFanCurveEditor() {
     thrmBusy,
     thrmForm,
     thrmEnabled,
+    thrmDevicePresent,
+    thrmDetecting,
+    detectThrmDevice,
     updateThrmConfig,
     handleThrmAction,
     refreshThrmState,

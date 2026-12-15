@@ -643,6 +643,14 @@
               <a-tag size="small" :color="thrmState?.Connected ? 'green' : 'red'" bordered>
                 {{ thrmState?.Connected ? '已连接' : '未连接' }}
               </a-tag>
+              <a-tag
+                v-if="thrmDevicePresent && !thrmState?.Connected"
+                size="small"
+                color="orange"
+                bordered
+              >
+                已检测到设备
+              </a-tag>
             </div>
             <p class="text-[11px] text-gray-500 leading-relaxed mt-1 max-w-[800px]">
               与飞智 BS 系列散热器控制中心双向同步。目标温度、学习倾向、激活方案曲线自动保持一致；
@@ -650,6 +658,22 @@
             </p>
           </div>
           <a-switch v-model="thrmEnabled" class="switch-purple" />
+        </div>
+
+        <!-- 未检测到 THRM 设备: 引导去【系统设置】页自行开启 -->
+        <div
+          v-if="!thrmDevicePresent"
+          class="thrm-hint flex items-center justify-between gap-3 rounded-lg px-3 py-2.5"
+        >
+          <div class="text-[11px] leading-relaxed">
+            <div class="font-semibold">未检测到本机的 THRM 设备</div>
+            <div class="text-gray-500 mt-0.5">
+              程序会自动检测 THRM Core 并自动开启联动；若此处仍未识别，请到【系统设置】页手动开启。
+            </div>
+          </div>
+          <button class="tool-btn shrink-0" @click="gotoSettings">
+            前往系统设置
+          </button>
         </div>
 
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2" v-if="thrmState">
@@ -798,8 +822,10 @@
 import {ref} from 'vue'
 import FanSpeed from '@/components/common/FanSpeed.vue'
 import {useFanCurveEditor} from '@/composables/useFanCurveEditor'
+import useStore, {SETTINGS_PAGE_NUM} from '@/stores'
 
 const menuArmed = ref(false)
+const store = useStore()
 
 const {
   activeTab,
@@ -875,9 +901,17 @@ const {
   thrmBusy,
   thrmForm,
   thrmEnabled,
+  thrmDevicePresent,
+  thrmDetecting,
+  detectThrmDevice,
   updateThrmConfig,
   handleThrmAction,
 } = useFanCurveEditor()
+
+/** 跳转到【系统设置】页 (侧边栏底部固定入口) */
+function gotoSettings() {
+  store.setPage(SETTINGS_PAGE_NUM)
+}
 
 function onNodeContextMenu(index: number, e: MouseEvent) {
   menuArmed.value = false
@@ -1360,6 +1394,13 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   font-weight: 600;
   font-family: monospace;
   color: color-mix(in srgb, var(--color-text-main) 85%, transparent);
+}
+
+/* 未检测到 THRM 设备时的引导条 */
+.thrm-hint {
+  background: color-mix(in srgb, #f59e0b 10%, transparent);
+  border: 1px solid color-mix(in srgb, #f59e0b 28%, transparent);
+  color: color-mix(in srgb, var(--color-text-main) 82%, transparent);
 }
 
 .offset-chip {

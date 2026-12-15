@@ -275,6 +275,9 @@ public class ThrmLinkSection
     [ConfigComment("启用 THRM 双向联动 (需 THRM Core 正在运行, 本程序以管理员身份启动)")]
     public bool Enabled { get; set; }
 
+    [ConfigComment("自动开启: 程序启动时检测到本机存在 THRM Core 就直接打开联动; 关闭后仅能手动开启")]
+    public bool AutoEnable { get; set; } = true;
+
     [ConfigComment("同步目标温度: JiaoLongControl.Adaptive.TargetTemp <-> THRM.smartControl.targetTemp")]
     public bool SyncTargetTemp { get; set; } = true;
 

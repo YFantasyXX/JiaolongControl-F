@@ -58,6 +58,8 @@ export interface FanProfileType {
 /** THRM 双向联动设置 (与 C# ThrmLinkSection 保持一致) */
 export interface ThrmLinkSectionType {
   Enabled: boolean
+  /** 启动时检测到 THRM Core 就自动开启联动 */
+  AutoEnable: boolean
   SyncTargetTemp: boolean
   SyncLearnMode: boolean
   SyncCurve: boolean
@@ -84,6 +86,10 @@ export interface ThrmLinkStateType {
   LastError: string
   SuccessCount: number
   FailCount: number
+  /** 本机是否检测到 THRM Core (管道存在) */
+  DevicePresent: boolean
+  /** 联动服务是否在运行 */
+  Running: boolean
 }
 
 export interface FanSectionType {

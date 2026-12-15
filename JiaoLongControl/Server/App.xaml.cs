@@ -74,6 +74,21 @@ namespace JiaoLongControl.Server
                 await updater.CheckForUpdatesAsync();
             });
 
+            // THRM: 启动时探测本机是否有 THRM Core, 有则自动开启双向联动
+            Task.Run(() =>
+            {
+                try
+                {
+                    // 先把配置里的期望状态同步到运行时, 再做自动开启判定
+                    Bridge.Instance.ThrmLink.ApplyStartupState();
+                    Bridge.Instance.ThrmLink.AutoEnableIfPresent();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn("THRM 自动开启检查失败: " + ex.Message);
+                }
+            });
+
             var mainWindow = new MainWindow();
             bool startInTray = Environment.GetCommandLineArgs()
                 .Any(arg => arg.Equals("--boot", StringComparison.OrdinalIgnoreCase)) &&

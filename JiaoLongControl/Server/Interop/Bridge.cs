@@ -72,6 +72,10 @@ namespace JiaoLongControl.Server.Interop
                 Config = config;
             }
 
+            // 前端持有的是配置快照, 可能落后于运行时状态 (如后端刚自动开启联动)。
+            // 写回后让 THRM 控制器把自己的期望状态重新落进配置节, 避免被旧快照覆盖。
+            ThrmLink.OnConfigApplied();
+
             try
             {
                 _webView?.PostWebMessageAsJson("{\"type\":\"config-changed\"}");

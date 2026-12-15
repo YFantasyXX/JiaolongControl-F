@@ -7,7 +7,10 @@ import {POLL_INTERVAL_FAN_SPEED} from '@/constants'
  * 实时趋势图: 温度 + 风扇转速 + CPU/GPU 功耗。
  * 三条 Y 轴: 左=温度(℃), 右内=转速(RPM), 右外=功耗(W)。
  * 全部系列共用图例开关与悬浮读数 —— 鼠标一划就能看到同一时刻的六项值。
+ *
+ * bare: 去掉外层卡片外壳, 由调用方提供自己的卡片容器 (主页与其他页面卡片样式不同)。
  */
+const props = withDefaults(defineProps<{ bare?: boolean }>(), { bare: false })
 
 const INTERVAL = POLL_INTERVAL_FAN_SPEED
 const WINDOW_SECONDS = 300 // 保留 5 分钟
@@ -297,7 +300,7 @@ function fmtValue(key: SeriesKey, v: number) {
 </script>
 
 <template>
-  <div class="panel-card space-y-3">
+  <div :class="props.bare ? 'space-y-3 flex flex-col h-full' : 'panel-card space-y-3'">
     <div class="flex justify-between items-center select-none">
       <h2 class="text-[13px] font-semibold text-gray-300 flex items-center gap-1.5">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -325,6 +328,7 @@ function fmtValue(key: SeriesKey, v: number) {
     <div
       ref="container"
       class="trend-container"
+      :class="{ 'flex-1 min-h-0': props.bare }"
       @mousemove="onMouseMove"
       @mouseleave="hoverIndex = null"
     >
