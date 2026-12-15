@@ -102,8 +102,10 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+; 故意留空: 快捷方式改由 [Code] 的 EnsureShortcuts 按需创建。
+; 用 [Icons] 每次升级都会删掉旧 .lnk 再新建, Windows 资源管理器会把它当成新图标、
+; 自动挪到桌面最外侧的空位 —— 用户手动摆好的位置每次升级都会丢。
+; 代码版只在快捷方式不存在时创建, 已存在则原样保留。
 
 [Run]
 ; 去掉 skipifsilent: 自动更新是静默安装的, 装完必须由这里把新版本拉起来,
@@ -196,11 +198,68 @@ begin
   end;
 end;
 
-{ 应用名从 JiaoLongControl 改为 JiaoLong Control-F 后, 清掉旧版留下的快捷方式, 避免出现两个图标 }
-procedure RemoveLegacyShortcuts;
+{ 已存在就绝不重写: 保住桌面/开始菜单里图标的位置; 只有缺失时才新建 }
+procedure CreateShortcutIfMissing(const LinkPath, TargetPath, WorkingDirectory, IconPath, Description: String);
+var
+  Shell, Shortcut: Variant;
+  ParentDir: String;
 begin
-  DeleteFile(ExpandConstant('{autoprograms}\JiaoLongControl.lnk'));
-  DeleteFile(ExpandConstant('{autodesktop}\JiaoLongControl.lnk'));
+  if FileExists(LinkPath) then Exit;
+  ParentDir := ExtractFileDir(LinkPath);
+  if (ParentDir <> '') and (not DirExists(ParentDir)) then
+    ForceDirectories(ParentDir);
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(LinkPath);
+    Shortcut.TargetPath := TargetPath;
+    Shortcut.WorkingDirectory := WorkingDirectory;
+    Shortcut.IconLocation := IconPath;
+    if Description <> '' then
+      Shortcut.Description := Description;
+    Shortcut.Save;
+  except
+    { 快捷方式创建失败不阻断安装主流程 }
+  end;
+end;
+
+{ 旧版本名为 JiaoLongControl.lnk: 新名字不存在时原地改名(尽量保住图标位置),
+  新名字已存在则删掉旧名字的残留 }
+procedure MigrateLegacyShortcut(const LegacyPath, NewPath: String);
+begin
+  if not FileExists(LegacyPath) then Exit;
+  if FileExists(NewPath) then
+    DeleteFile(LegacyPath)
+  else
+    RenameFile(LegacyPath, NewPath);
+end;
+
+procedure EnsureShortcuts;
+var
+  ExePath, WorkDir, IconPath, NewLink, OldLink: String;
+begin
+  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(ExePath) then Exit;
+  WorkDir := ExpandConstant('{app}');
+  IconPath := ExePath + ',0';
+
+  { 开始菜单快捷方式: 缺失时补建, 已存在不碰 }
+  NewLink := ExpandConstant('{autoprograms}\{#MyAppName}.lnk');
+  OldLink := ExpandConstant('{autoprograms}\JiaoLongControl.lnk');
+  MigrateLegacyShortcut(OldLink, NewLink);
+  CreateShortcutIfMissing(NewLink, ExePath, WorkDir, IconPath, '{#MyAppName}');
+
+  { 桌面快捷方式: 已存在一律不覆盖(无论勾选与否), 仅勾选了 desktopicon 且缺失时新建 }
+  NewLink := ExpandConstant('{autodesktop}\{#MyAppName}.lnk');
+  OldLink := ExpandConstant('{autodesktop}\JiaoLongControl.lnk');
+  MigrateLegacyShortcut(OldLink, NewLink);
+  if WizardIsTaskSelected('desktopicon') then
+    CreateShortcutIfMissing(NewLink, ExePath, WorkDir, IconPath, '{#MyAppName}');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    EnsureShortcuts;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -208,16 +267,20 @@ begin
   StopRunningApp;
   RemoveDriverService;
   TryRemoveOldSys;
-  RemoveLegacyShortcuts;
   Result := '';
 end;
 
-{ 卸载同理: 驱动还在跑时 .sys 删不掉, 会留下残留文件和无法结束的卸载 }
+{ 卸载同理: 驱动还在跑时 .sys 删不掉, 会留下残留文件和无法结束的卸载;
+  快捷方式由代码创建, 不在 Inno 卸载日志里, 这里手工清理 }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
     StopRunningApp;
     RemoveDriverService;
+    DeleteFile(ExpandConstant('{autoprograms}\{#MyAppName}.lnk'));
+    DeleteFile(ExpandConstant('{autoprograms}\JiaoLongControl.lnk'));
+    DeleteFile(ExpandConstant('{autodesktop}\{#MyAppName}.lnk'));
+    DeleteFile(ExpandConstant('{autodesktop}\JiaoLongControl.lnk'));
   end;
 end;
