@@ -138,7 +138,7 @@ public class ThrmLinkController : IDisposable
 
             _lastLocalFingerprint = LocalFingerprint();
             _lastRemoteFingerprint = _lastLocalFingerprint;
-            _lastSyncUtc = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss");
+            _lastSyncUtc = DateTime.UtcNow.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
             _successCount++;
             return new CommandResult(true, "已推送到 THRM");
         }
@@ -161,7 +161,7 @@ public class ThrmLinkController : IDisposable
             ApplyRemoteToLocal(remote);
             _lastLocalFingerprint = LocalFingerprint();
             _lastRemoteFingerprint = _lastLocalFingerprint;
-            _lastSyncUtc = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss");
+            _lastSyncUtc = DateTime.UtcNow.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
             _successCount++;
             return new CommandResult(true, "已从 THRM 拉取");
         }
@@ -282,7 +282,7 @@ public class ThrmLinkController : IDisposable
         _lastRemoteFingerprint = RemoteFingerprint(ReadRemoteConfig() ?? remote);
         _lastLocalAuto = localAuto;
         _lastRemoteAuto = remoteAuto;
-        _lastSyncUtc = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss");
+        _lastSyncUtc = DateTime.UtcNow.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
         _successCount++;
     }
 

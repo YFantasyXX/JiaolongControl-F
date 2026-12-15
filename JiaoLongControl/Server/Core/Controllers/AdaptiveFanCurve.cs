@@ -367,7 +367,10 @@ public sealed class AdaptiveFanCurve
             MaxOffsetRpm = maxOffset,
             HardLimitTemp = hardLimit,
             CurrentOffsetRpm = currentOffset,
-            LastUpdateUtc = updated == DateTime.MinValue ? "" : updated.ToString("yyyy-MM-dd HH:mm:ss"),
+            // 内部存 UTC, 展示给用户必须转本地时区, 否则会显示成 UTC 时间(比北京时间慢 8 小时)
+            LastUpdateUtc = updated == DateTime.MinValue
+                ? ""
+                : updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
         };
 
         int learned = 0, total = 0, mature = 0;

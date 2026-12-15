@@ -26,7 +26,7 @@
           例: 上游 10.21.16 -> 本 fork 10.21.16.1 / 10.21.16.2 ...; 上游发 10.22.0 -> 10.22.0.1
           InnoUpdater 用 Version.TryParse 比较, 支持四段, 10.21.16.1 > 10.21.16 成立。
         -->
-        <AppVersion>10.21.16.15</AppVersion>
+        <AppVersion>10.21.16.16</AppVersion>
         <UpstreamVersion>10.21.16</UpstreamVersion>
         <Version>$(AppVersion)</Version>
     </PropertyGroup>
