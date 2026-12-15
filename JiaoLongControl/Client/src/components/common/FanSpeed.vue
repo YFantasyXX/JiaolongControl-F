@@ -34,7 +34,7 @@ type Axis = 'temp' | 'rpm' | 'power'
 const SERIES: { key: SeriesKey; label: string; axis: Axis; unit: string }[] = [
   { key: 'cpuTemp', label: 'CPU', axis: 'temp', unit: '°C' },
   { key: 'gpuTemp', label: 'GPU', axis: 'temp', unit: '°C' },
-  { key: 'cpuFan', label: '风扇', axis: 'rpm', unit: 'RPM' },
+  { key: 'cpuFan', label: 'CPU 风扇', axis: 'rpm', unit: 'RPM' },
   { key: 'gpuFan', label: 'GPU 风扇', axis: 'rpm', unit: 'RPM' },
   { key: 'cpuPower', label: 'CPU 功耗', axis: 'power', unit: 'W' },
   { key: 'gpuPower', label: 'GPU 功耗', axis: 'power', unit: 'W' },
