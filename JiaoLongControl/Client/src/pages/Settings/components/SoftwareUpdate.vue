@@ -33,7 +33,7 @@ async function check() {
     }
     info.value = (res.Data as UpdateCheckInfo) ?? null
     if (!info.value?.Reachable) {
-      error.value = '无法访问 GitHub Release，请检查网络或代理'
+      error.value = 'GitHub API 与 Release Atom 两种方式均无法访问，请检查网络或代理'
     } else if (!info.value.HasUpdate) {
       Message.success('已是最新版本')
     }
@@ -149,7 +149,7 @@ onUnmounted(() => {
 <template>
   <setting-card-component
     title="软件更新"
-    description="从 GitHub Release 检查新版本，可直接下载并静默安装（安装时程序会退出，完成后自动重新打开）。"
+    description="同时通过 GitHub REST API 与 Release Atom 源两种方式检测新版本（各自带国内镜像兜底），可直接下载并静默安装（安装时程序会退出，完成后自动重新打开）。"
   >
     <template #extra>
       <div class="flex items-center gap-2">
@@ -226,9 +226,11 @@ onUnmounted(() => {
         <h3 class="text-[13px] font-semibold text-ink">发现新版本 {{ info.Latest }}</h3>
       </div>
       <span class="text-[11px] text-gray-500 font-mono">
-        {{ info.SizeMb }} MB<template v-if="info.PublishedAt">
-          · {{ info.PublishedAt.slice(0, 10) }}</template
+        <template v-if="info.SizeMb > 0">{{ info.SizeMb }} MB</template><template
+          v-if="info.SizeMb > 0 && info.PublishedAt"
         >
+          · </template
+        ><template v-if="info.PublishedAt">{{ info.PublishedAt.slice(0, 10) }}</template>
       </span>
     </div>
     <pre

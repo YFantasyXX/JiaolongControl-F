@@ -8,6 +8,10 @@ namespace JiaoLongControl.Server.Core.Utils
     public class InnoUpdater
     {
         private const string RepoApiUrl = "https://api.github.com/repos/YFantasyXX/JiaolongControl-F/releases/latest";
+        private const string AtomUrl = "https://github.com/YFantasyXX/JiaolongControl-F/releases.atom";
+        private const string MirrorPrefix = "https://gh-proxy.org/";
+        private const string SetupDownloadBase = "https://github.com/YFantasyXX/JiaolongControl-F/releases/download/";
+        private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(6);
         private readonly Log Logger= Log.For<InnoUpdater>();
         private readonly string _currentVersion;
 
@@ -27,19 +31,42 @@ namespace JiaoLongControl.Server.Core.Utils
             public string PublishedAt { get; set; } = "";
         }
 
+        private static HttpClient CreateProbeClient()
+        {
+            var client = new HttpClient { Timeout = ProbeTimeout };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+            return client;
+        }
+
         /// <summary>
-        /// 读取最新 Release。网络失败或没有 _Setup.exe 附件时返回 null。
-        /// 与 <see cref="CheckForUpdatesAsync"/> 共用同一套解析规则, 避免两处逻辑漂移。
+        /// 读取最新 Release。两条检测链路**并行**跑, 每条都配国内镜像兜底:
+        ///  1) GitHub REST API —— 元数据最全 (说明/体积/附件地址)
+        ///  2) Release Atom feed —— 纯 XML, 不走 API 配额, 附件地址按命名规则拼
+        /// 全部失败或没有 _Setup.exe 时返回 null。整体耗时受 ProbeTimeout 约束 (~6s),
+        /// 不会撞上桥调用的 15s 超时。
         /// </summary>
         public static async Task<ReleaseInfo?> FetchLatestAsync()
         {
+            var apiDirect = TryGetApiAsync(RepoApiUrl);
+            var apiMirror = TryGetApiAsync(MirrorPrefix + RepoApiUrl);
+            var atomDirect = TryGetAtomAsync(AtomUrl);
+            var atomMirror = TryGetAtomAsync(MirrorPrefix + AtomUrl);
+
+            await Task.WhenAll(apiDirect, apiMirror, atomDirect, atomMirror).ConfigureAwait(false);
+
+            // API 元数据优先 (有体积/更新说明), 其次 Atom 兜底
+            return await apiDirect.ConfigureAwait(false)
+                   ?? await apiMirror.ConfigureAwait(false)
+                   ?? await atomDirect.ConfigureAwait(false)
+                   ?? await atomMirror.ConfigureAwait(false);
+        }
+
+        private static async Task<ReleaseInfo?> TryGetApiAsync(string url)
+        {
             try
             {
-                using var client = new HttpClient();
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-                client.Timeout = TimeSpan.FromSeconds(20);
-
-                string jsonResponse = await client.GetStringAsync(RepoApiUrl).ConfigureAwait(false);
+                using var client = CreateProbeClient();
+                string jsonResponse = await client.GetStringAsync(url).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(jsonResponse);
                 var root = doc.RootElement;
 
@@ -74,6 +101,46 @@ namespace JiaoLongControl.Server.Core.Utils
             }
         }
 
+        private static async Task<ReleaseInfo?> TryGetAtomAsync(string url)
+        {
+            try
+            {
+                using var client = CreateProbeClient();
+                string xml = await client.GetStringAsync(url).ConfigureAwait(false);
+                var doc = System.Xml.Linq.XDocument.Parse(xml);
+                System.Xml.Linq.XNamespace atom = "http://www.w3.org/2005/Atom";
+                var entry = doc.Root?.Element(atom + "entry");
+                if (entry == null) return null;
+
+                string link = entry.Elements(atom + "link")
+                    .Select(e => (string?)e.Attribute("href"))
+                    .FirstOrDefault(h => !string.IsNullOrEmpty(h)) ?? "";
+                const string marker = "/releases/tag/";
+                int idx = link.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) return null;
+
+                string tag = Uri.UnescapeDataString(link[(idx + marker.Length)..]);
+                if (string.IsNullOrEmpty(tag)) return null;
+
+                // Atom 不带附件清单, 按 Release 命名规则拼安装包地址 (与上传产物一致)
+                string fileName = $"JiaoLongControl-{tag}-Setup.exe";
+                string setupUrl = $"{SetupDownloadBase}{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(fileName)}";
+
+                return new ReleaseInfo
+                {
+                    Tag = tag,
+                    Name = (string?)entry.Element(atom + "title") ?? tag,
+                    Notes = "",
+                    PublishedAt = (string?)entry.Element(atom + "updated") ?? "",
+                    SetupUrl = setupUrl,
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         /// <summary>latest 是否比 current 新 (支持 v 前缀、四段号、.A/.B 后缀)</summary>
         public static bool IsNewer(string latest, string current)
         {
@@ -91,13 +158,11 @@ namespace JiaoLongControl.Server.Core.Utils
         {
             try
             {
-                using var client = new HttpClient();
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+                // 走统一的双链路检测 (REST API + Atom feed, 各含镜像兜底)
+                var info = await FetchLatestAsync().ConfigureAwait(false);
+                if (info == null) return;
 
-                string jsonResponse = await client.GetStringAsync(RepoApiUrl);
-                using var doc = JsonDocument.Parse(jsonResponse);
-                var root = doc.RootElement;
-                string latestVersion = root.GetProperty("tag_name").GetString() ?? "";
+                string latestVersion = info.Tag;
                 if (string.IsNullOrEmpty(latestVersion)) return;
                 if (!IsNewerVersion(latestVersion, _currentVersion))
                 {
@@ -109,18 +174,8 @@ namespace JiaoLongControl.Server.Core.Utils
                 {
                     return; 
                 }
-                string releaseNotes = root.GetProperty("body").GetString() ?? "";
-                string downloadUrl = "";
-                var assets = root.GetProperty("assets");
-                foreach (var asset in assets.EnumerateArray())
-                {
-                    string assetName = asset.GetProperty("name").GetString() ?? "";
-                    if (assetName.EndsWith("_Setup.exe", StringComparison.OrdinalIgnoreCase))
-                    {
-                        downloadUrl = asset.GetProperty("browser_download_url").GetString() ?? "";
-                        break;
-                    }
-                }
+                string releaseNotes = info.Notes;
+                string downloadUrl = info.SetupUrl;
                 if (string.IsNullOrEmpty(downloadUrl)) return;
                 bool shouldUpdate = false;
                 bool shouldSkip = false;
