@@ -259,18 +259,25 @@ class Canvas:
 
 
 def save_bmp32(path, w, h, rgba_rows):
-    """32 位 BMP (BI_RGB, 直通 alpha), Inno Setup 配 WizardImageAlphaFormat=defined 使用。"""
+    """32 位 BMP (BITMAPV4HEADER + BI_BITFIELDS + alpha 掩码, 直通 alpha)。
+    与 Paint.NET 导出的透明 32 位 BMP 一致, Inno Setup 配 WizardImageAlphaFormat=defined 使用。"""
     data = bytearray()
     for y in range(h - 1, -1, -1):
         row = rgba_rows[y]
         for x in range(w):
             r, g, b, a = row[x]
             data += bytes((b, g, r, a))
-    filesize = 54 + len(data)
-    hdr = b"BM" + struct.pack("<IHHI", filesize, 0, 0, 54)
-    dib = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 32, 0, len(data), 2835, 2835, 0, 0)
+    offset = 14 + 108
+    filesize = offset + len(data)
+    hdr = b"BM" + struct.pack("<IHHI", filesize, 0, 0, offset)
+    v4 = struct.pack("<IiiHHIIiiII", 108, w, h, 1, 32, 3, len(data), 2835, 2835, 0, 0)
+    v4 += struct.pack("<IIII", 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
+    v4 += struct.pack("<I", 0x73524742)  # LCS_sRGB
+    v4 += b"\x00" * 36                  # CIEXYZTRIPLE endpoints
+    v4 += struct.pack("<III", 0, 0, 0)  # gamma RGB
+    assert len(v4) == 108
     with open(path, "wb") as f:
-        f.write(hdr + dib + data)
+        f.write(hdr + v4 + data)
 
 
 def main():
