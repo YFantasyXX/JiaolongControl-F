@@ -69,6 +69,20 @@ export interface UpdateCheckInfo {
   Reachable: boolean
 }
 
+/** 内存 + 固定磁盘使用情况 (主页存储监控) */
+export interface StorageDiskInfo {
+  Name: string
+  Label: string
+  TotalBytes: number
+  UsedBytes: number
+  Percent: number
+}
+
+export interface StorageInfo {
+  Memory: { TotalBytes: number; UsedBytes: number; Percent: number }
+  Disks: StorageDiskInfo[]
+}
+
 /** Update.GetInstallProgress().Data — 下载/安装进度快照 */
 export interface InstallProgressType {
   /** idle / downloading / launching / error */
@@ -239,6 +253,7 @@ export interface BridgeApi {
   }
   SystemInfo: {
     GetSystemOverview(): HostBridgePromise<SystemOverview>
+    GetStorageInfo(): HostBridgePromise<StorageInfo>
     OpenUrl(url: string): HostBridgePromise<void>
   }
   RyzenSmu: {
@@ -508,6 +523,7 @@ export const SystemInfo = {
     cached(STATIC_TTL_MS, 'SystemInfo.GetSystemOverview', () =>
       call(raw.SystemInfo.GetSystemOverview()),
     ),
+  GetStorageInfo: () => call(raw.SystemInfo.GetStorageInfo()),
   OpenUrl: (url: string) => call(raw.SystemInfo.OpenUrl(url)),
 }
 

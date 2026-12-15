@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref, watch} from 'vue'
+import {computed, ref, watch} from 'vue'
 import RightSide from '@/components/layout/RightSide.vue'
 import TitleBar from '@/components/layout/TitleBar.vue'
 import useStore, {HomeCardType} from '@/stores'
@@ -31,7 +31,11 @@ const settingsNum =
   HomeCardType.find((item) => item.title === '设置')?.num ??
   HomeCardType[HomeCardType.length - 1]?.num ??
   10
-const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
+// 过滤掉用户隐藏的栏目 (「常规设置 → 界面栏目」里开关, 存 localStorage)
+const mainNavItems = computed(() => {
+  const hidden = new Set(store.HiddenNav)
+  return HomeCardType.filter((item) => item.num !== settingsNum && !hidden.has(item.num))
+})
 </script>
 
 <template>

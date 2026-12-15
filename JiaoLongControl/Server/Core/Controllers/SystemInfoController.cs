@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.IO;
 using System.Management;
+using System.Runtime.InteropServices;
 using JiaoLongControl.Server.Core.Utils;
 
 namespace JiaoLongControl.Server.Core.Controllers
@@ -155,6 +157,93 @@ namespace JiaoLongControl.Server.Core.Controllers
             public string GpuName { get; set; } = "Unknown GPU";
             public string OsVersion { get; set; } = "Unknown OS";
             public string MemoryInfo { get; set; } = "Unknown Memory";
+        }
+
+        // ---------- 内存 / 磁盘 使用情况 (主页监控用) ----------
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MemoryStatusEx
+        {
+            public uint Length;
+            public uint MemoryLoadPercent;
+            public ulong TotalPhys;
+            public ulong AvailPhys;
+            public ulong TotalPageFile;
+            public ulong AvailPageFile;
+            public ulong TotalVirtual;
+            public ulong AvailVirtual;
+            public ulong AvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+        /// <summary>
+        /// 实时内存占用 + 固定磁盘使用率。
+        /// 用 GlobalMemoryStatusEx 而不是 WMI: WMI 查询要几百毫秒, 这个调用是微秒级。
+        /// 磁盘走 DriveInfo, 输出与资源管理器一致的 "已用 / 总容量"。
+        /// </summary>
+        public CommandResult GetStorageInfo()
+        {
+            try
+            {
+                var ms = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+                ulong memTotal = 0, memUsed = 0;
+                uint memPercent = 0;
+                if (GlobalMemoryStatusEx(ref ms))
+                {
+                    memTotal = ms.TotalPhys;
+                    memUsed = ms.TotalPhys > ms.AvailPhys ? ms.TotalPhys - ms.AvailPhys : 0;
+                    memPercent = ms.MemoryLoadPercent;
+                }
+
+                var disks = new List<object>();
+                try
+                {
+                    foreach (var drive in DriveInfo.GetDrives())
+                    {
+                        try
+                        {
+                            if (!drive.IsReady || drive.DriveType != DriveType.Fixed) continue;
+                            long total = drive.TotalSize;
+                            if (total <= 0) continue;
+                            long used = total - drive.AvailableFreeSpace;
+                            disks.Add(new
+                            {
+                                Name = drive.Name.TrimEnd('\\'),
+                                Label = drive.VolumeLabel ?? "",
+                                TotalBytes = total,
+                                UsedBytes = used,
+                                Percent = (int)Math.Round(100.0 * used / total),
+                            });
+                        }
+                        catch
+                        {
+                            // 单个分区读不到 (已卸载/权限) 跳过, 不影响其它分区
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"读取磁盘信息失败: {ex.Message}");
+                }
+
+                return new CommandResult(true, "获取成功", new
+                {
+                    Memory = new
+                    {
+                        TotalBytes = memTotal,
+                        UsedBytes = memUsed,
+                        Percent = (int)memPercent,
+                    },
+                    Disks = disks,
+                });
+            }
+            catch (Exception ex)
+            {
+                return new CommandResult(false, $"读取存储信息失败: {ex.Message}");
+            }
         }
     }
 }

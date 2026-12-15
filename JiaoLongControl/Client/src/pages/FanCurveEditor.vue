@@ -621,9 +621,15 @@
               </span>
             </a-tooltip>
           </div>
-          <div class="font-mono">
+          <div
+            class="font-mono cursor-help"
+            title="成熟度只是样本充足度参考：每箱累计 20 个有效样本记满。它不代表学习停止 —— 只要自适应开关开着、温度处于稳态，学习会持续微调，成熟后依然会随温度环境重新校准。"
+          >
             已学 {{ adaptiveSummary.bins }} 箱 · 成熟度 {{ adaptiveSummary.maturity }}% · 更新于
             {{ adaptiveSummary.updated || '—' }}
+          </div>
+          <div class="text-[10px] text-gray-500 leading-relaxed">
+            成熟度只是样本充足度参考，不代表停止学习：开关开着时仍会持续微调，环境变了会继续校准。
           </div>
         </div>
       </div>

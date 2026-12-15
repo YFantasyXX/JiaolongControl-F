@@ -21,10 +21,25 @@ import Osd_Page from '@/pages/Osd.vue'
 import General_Page from '@/pages/General.vue'
 
 const PAGE_STORAGE_KEY = 'jl-ui-page'
+const HIDDEN_NAV_KEY = 'jl-hidden-nav'
+
+/** 隐藏的导航项 (num 列表)。用户在「常规设置 → 界面栏目」里自由开关, 关掉的栏目不再出现在侧边栏 */
+function loadHiddenNav(): number[] {
+  try {
+    const raw = localStorage.getItem(HIDDEN_NAV_KEY)
+    const arr = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(arr)) return []
+    return arr.filter((n) => Number.isInteger(n))
+  } catch {
+    return []
+  }
+}
+
 const useStore = defineStore('store', {
   state: () => {
     // 页面状态持久化：记住上次停留的页面，重启后恢复
     let initialPage = HomeCardType[0]!.num
+    const hidden = loadHiddenNav()
     try {
       const saved = Number(localStorage.getItem(PAGE_STORAGE_KEY))
       if (Number.isInteger(saved) && saved >= 1 && saved <= HomeCardType.length) {
@@ -33,8 +48,11 @@ const useStore = defineStore('store', {
     } catch {
       /* localStorage 不可用时使用默认页 */
     }
+    // 上次停留的页被隐藏了: 退回主页, 别一启动就停在不可达页面
+    if (hidden.includes(initialPage)) initialPage = HomeCardType[0]!.num
     return {
       SwitchPages: initialPage,
+      HiddenNav: hidden,
     }
   },
   actions: {
@@ -44,6 +62,21 @@ const useStore = defineStore('store', {
         localStorage.setItem(PAGE_STORAGE_KEY, String(page))
       } catch {
         /* 忽略持久化失败 */
+      }
+    },
+    setNavVisible(num: number, visible: boolean) {
+      const set = new Set(this.HiddenNav)
+      if (visible) set.delete(num)
+      else set.add(num)
+      this.HiddenNav = [...set]
+      try {
+        localStorage.setItem(HIDDEN_NAV_KEY, JSON.stringify(this.HiddenNav))
+      } catch {
+        /* 忽略持久化失败 */
+      }
+      // 正在看的栏目被关掉: 立即回主页
+      if (!visible && this.SwitchPages === num) {
+        this.setPage(HomeCardType[0]!.num)
       }
     },
   },

@@ -3,9 +3,20 @@ import {computed, onMounted} from 'vue'
 import {Message} from '@arco-design/web-vue'
 import {type CommandResult, Osd} from '@/utils/bridge'
 import {useLocksStore} from '@/stores/locks'
+import useStore, {HomeCardType} from '@/stores'
 import SettingToggle from '@/components/common/SettingToggle.vue'
 import LogoLight from './Settings/components/LogoLight.vue'
 import GPUDirectConnection from './Settings/components/GPUDirectConnection.vue'
+
+// ===== 界面栏目: 自由隐藏侧边栏里用不上的入口 =====
+// 主页 / 常规设置(本页) / 系统设置 不提供开关 —— 关掉它们会把自己锁在外面
+const navStore = useStore()
+const FIXED_NAV_TITLES = new Set(['主页', '常规设置', '设置'])
+const navColumns = computed(() => HomeCardType.filter((item) => !FIXED_NAV_TITLES.has(item.title)))
+const hiddenNav = computed(() => new Set(navStore.HiddenNav))
+function onToggleNav(num: number, value: string | number | boolean) {
+  navStore.setNavVisible(num, !!value)
+}
 
 // ===== 锁定控制: 直接切换四项锁定状态 =====
 // 状态来自 locks store: C# 检测到变化 (原生热键/EC 事件/轮询) 会实时推送, 按钮即时响应
@@ -73,8 +84,40 @@ onMounted(() => {
       </div>
 
       <div class="flex flex-col lg:flex-row gap-6 pt-6">
-        <!-- ==================== 左列: 锁定控制与设备开关 ==================== -->
+        <!-- ==================== 左列: 界面栏目 + 锁定控制与设备开关 ==================== -->
         <div class="flex-1 space-y-6">
+          <!-- 界面栏目开关: 关掉的栏目不出现在左侧导航栏 -->
+          <div class="panel-card space-y-3">
+            <div class="flex items-center justify-between gap-3">
+              <h3
+                class="text-xs font-black text-sky-400 uppercase tracking-widest border-l-4 border-sky-500 pl-2.5"
+              >
+                界面栏目
+              </h3>
+              <span class="text-[10px] text-gray-500">关闭后不在侧边栏显示</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <label
+                v-for="item in navColumns"
+                :key="item.num"
+                class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-ink/[0.06] bg-ink/[0.02] hover:border-ink/[0.14] cursor-pointer transition-colors"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <img :src="item.icon" class="w-4 h-4 opacity-70 shrink-0" alt="" />
+                  <span class="text-xs font-medium text-ink/90 truncate">{{ item.title }}</span>
+                </span>
+                <a-switch
+                  size="small"
+                  :model-value="!hiddenNav.has(item.num)"
+                  @change="(v: string | number | boolean) => onToggleNav(item.num, v)"
+                />
+              </label>
+            </div>
+            <p class="text-[10px] text-gray-600 leading-relaxed">
+              按自己的使用习惯精简导航栏。主页、常规设置与系统设置入口始终保留，避免关掉后找不到开关。
+            </p>
+          </div>
+
           <div
             class="panel-card space-y-4"
           >
@@ -112,11 +155,6 @@ onMounted(() => {
             config-path="Fan.FanCurveMerge"
             description="启用后，软件将在【风扇曲线】页面中将所有风扇的曲线合并为一条曲线，方便用户统一调整风扇转速"
             title="风扇曲线合并"
-          />
-          <SettingToggle
-            config-path="App.CpuCurveOptimizerPerCore"
-            description="启用后，【CPU】页面的核心电压偏移将由全核滑条替换为分核心降压：应用设置时逐核心写入 Curve Optimizer 数值（各核心数值在【Ryzen SMU】页面的分核矩阵中设置）"
-            title="CPU 分核心降压"
           />
         </div>
 

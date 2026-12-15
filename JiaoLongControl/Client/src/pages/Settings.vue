@@ -44,6 +44,11 @@ const toggleCards: ToggleCard[] = [
     configPath: 'App.BootAdvancedCPUSystem',
   },
   {
+    title: 'CPU 分核心降压',
+    description: '启用后，【CPU】页面的核心电压偏移将由全核滑条替换为分核心降压：应用设置时逐核心写入 Curve Optimizer 数值（各核心数值在【Ryzen SMU】页面的分核矩阵中设置）',
+    configPath: 'App.CpuCurveOptimizerPerCore',
+  },
+  {
     title: 'GPU 参数自动应用',
     description: '在软件启动时，自动载入并应用【GPU】设置页面中保存的核心与显存超频、电压曲线、功耗目标等参数',
     configPath: 'App.BootAdvancedGPUSystem',

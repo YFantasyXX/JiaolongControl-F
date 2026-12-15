@@ -20,6 +20,8 @@ import iconPerformance from '@/assets/icon/iconPerformance.png'
 import PerformanceModeComp from './Home/PerformanceMode.vue'
 import CoreMonitoringComp from './Home/CoreMonitoring.vue'
 import WelcomeBannerComp from './Home/WelcomeBanner.vue'
+import StorageMonitorComp from './Home/StorageMonitor.vue'
+import type {StorageInfo} from '@/utils/bridge'
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent])
 
@@ -100,6 +102,19 @@ const sysGpuName = ref('Loading...')
 const sysMemory = ref('Loading...')
 const sysOs = ref('Loading...')
 
+// 存储与内存 (内存占用 / 各磁盘分区用量)
+const storageInfo = ref<StorageInfo | null>(null)
+let storageTimer: ReturnType<typeof setInterval> | null = null
+
+async function fetchStorageInfo() {
+  try {
+    const res = await SystemInfo.GetStorageInfo()
+    if (res.Success && res.Data) storageInfo.value = res.Data
+  } catch {
+    /* 读取失败保留上次数据 */
+  }
+}
+
 // 温度历史数据
 const TEMP_HISTORY_LEN = 10
 const tempHistory = ref<{ cpu: number | null; gpu: number | null }[]>(
@@ -155,6 +170,9 @@ function startTimers() {
     tempHistory.value.push({ cpu: cpuTemp.value, gpu: gpuTemp.value })
     if (tempHistory.value.length > TEMP_HISTORY_LEN) tempHistory.value.shift()
   }, 2000)
+  // 内存/磁盘变化慢, 5 秒刷新一次足够
+  void fetchStorageInfo()
+  storageTimer = setInterval(fetchStorageInfo, 5000)
 }
 
 function stopTimers() {
@@ -165,6 +183,10 @@ function stopTimers() {
   if (historyTimer) {
     clearInterval(historyTimer)
     historyTimer = null
+  }
+  if (storageTimer) {
+    clearInterval(storageTimer)
+    storageTimer = null
   }
 }
 
@@ -391,6 +413,9 @@ const lineChartOption = computed(() => ({
         </div>
       </div>
     </div>
+
+    <!-- Row 4: 存储与内存 (内存占用 + 各磁盘分区用量) -->
+    <StorageMonitorComp :storage="storageInfo" />
   </div>
 </template>
 
