@@ -5,7 +5,7 @@
 
 - 上游项目：https://github.com/GaoXanSheng/JiaolongControl
 - 本分支：`windows/X86-64`
-- 当前版本：`10.21.16.1`（前三段 = 上游最新发布，第四段 = 本 fork 修订号）
+- 当前版本：`10.21.16.17`（前三段 = 上游最新发布，第四段 = 本 fork 修订号）；以后发版以 `JiaoLongControl.csproj` 为准
 - 许可证：与原版一致，MIT（见 [LICENSE.md](LICENSE.md)）
 
 > 除本文件列出的改动外，其余功能均来自上游。硬件控制风险高，本分支不提供任何担保，
@@ -210,8 +210,27 @@ winget install JRSoftware.InnoSetup --scope user
 - `Server/Core/Models/JiaoLongConfig.cs` —— `Fan` 段新增了 Profiles / Adaptive / ThrmLink
 - `Client/src/composables/useFanCurveEditor.ts`、`pages/FanCurveEditor.vue` —— 界面大部分重写了
 
-建议流程：`git fetch upstream` → 在 `windows/X86-64` 上 merge 上游 → 手工解冲突 →
-改前三段版本号 → 跑 `./tools/pack-release.ps1 -Build -Installer` 验证。
+同步流程（已固化为脚本，先只检查、确认后再合并）：
+
+```powershell
+# 1) 只检查上游有没有新提交（不改工作区）
+powershell -ExecutionPolicy Bypass -File tools\sync-upstream.ps1
+
+# 2) 拉取并合并上游，同时按规则把版本号对齐成「上游前三段.1」
+powershell -ExecutionPolicy Bypass -File tools\sync-upstream.ps1 -Merge -AlignVersion
+
+# 3) 编译打包验证
+./tools/pack-release.ps1 -Build -Installer -DotnetRoot tools\dotnet8
+```
+
+脚本行为：
+
+- 自动确保存在 `upstream` 远端（`https://ghfast.top/https://github.com/GaoXanSheng/JiaolongControl.git`，`windows/X86-64` 分支）
+- 输出上游最新提交、上游 `AppVersion`、本 fork 版本、待合并/领先提交数
+- 已与上游同步时直接退出 0；上游有新提交且未加 `-Merge` 时只提示、不改文件
+- `-Merge` 要求工作区干净；有冲突会列出冲突文件并退出 2，等人工解决后再提交
+- `-AlignVersion` 读取上游 `AppVersion`，把本仓库 `AppVersion` 改为 `<主>.<次>.<修订>.1`
+- 上游发版后**自动更新检测**仍指向本 fork 的 Release（`JiaoLongControl-F`），不会被引导装回上游原版
 
 ## 八、致谢
 

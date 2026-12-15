@@ -94,6 +94,8 @@ dotnet publish JiaoLongControl/JiaoLongControl.csproj -c Release
 - 第四位只统计本分支自己的改动：每提交一版自用修订就 +1，与上游的段位含义无关。
 - `InnoUpdater` / 界面内检查更新用四段比较，`10.21.16.8 > 10.21.16` 成立，
   所以自用版本能被正确识别为"比上游新"。
+- 上游更新时用 `tools\sync-upstream.ps1 -Merge -AlignVersion` 一键拉取、合并并自动对齐版本号，
+  详见 [FORK-NOTES.md](FORK-NOTES.md) 第七节。
 
 ---
 
