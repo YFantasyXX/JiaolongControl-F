@@ -107,11 +107,14 @@ namespace JiaoLongControl.Server
                 IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
                 if (hwnd == IntPtr.Zero) return;
 
-                int dark = 1; // 界面主体是深色, 不管系统主题都按暗色声明
+                // 跟随界面主题声明深浅色, 浅色主题下不再被系统按暗色去配阴影/描边
+                int dark = _isLight ? 0 : 1;
                 DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
 
-                // COLORREF = 0x00BBGGRR
-                int border = 0x1C | (0x0B << 8) | (0x07 << 16);
+                // COLORREF = 0x00BBGGRR, 取窗口底色渐变的中间值, 把系统边框压成隐形
+                int border = _isLight
+                    ? 0xF0 | (0xF3 << 8) | (0xF9 << 16)   // ~#F0F3F9
+                    : 0x0C | (0x0E << 8) | (0x20 << 16);  // ~#0C0E20
                 DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref border, sizeof(int));
             }
             catch (Exception ex)
@@ -835,9 +838,10 @@ namespace JiaoLongControl.Server
         private void ApplyThemeColors()
         {
             // 窗口自身的背景只在 WebViewHost 的 2px Margin 里露出来 (那圈是拖拽缩放用的)。
-            // 这里不跟主题走: 浅色主题下会被刷成 #E9EDF5, 看起来就是"软件四周一圈白边"。
-            // 固定深色, 当作窗口外框。
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x07, 0x0B, 0x1C));
+            // 必须和前端 body 主背景渐变一致 (Global.scss --color-bg-grad-top/bottom),
+            // 固定深色会在浅色主题四周露一圈黑边, 固定浅色又会在深色主题露白边。
+            Background = CreateWindowFrameBrush(_isLight);
+            ApplyDwmFrame();
             if (_webView != null)
             {
                 _webView.DefaultBackgroundColor = DrawingColorFrom(UiTheme.Background(_isLight));
@@ -854,6 +858,35 @@ namespace JiaoLongControl.Server
                     textBlock.Foreground = new SolidColorBrush(UiTheme.OverlayText(_isLight));
                 }
             }
+        }
+
+        /// <summary>
+        /// 2px 拖拽外框的底色画刷: 与前端 body 主背景同向渐变。
+        /// 只追主渐变不追径向光晕, 但边缘 2px 的色差已不可辨。
+        /// </summary>
+        private static Brush CreateWindowFrameBrush(bool isLight)
+        {
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+            };
+            if (isLight)
+            {
+                brush.GradientStops.Add(new GradientStop(
+                    System.Windows.Media.Color.FromRgb(0xF7, 0xF9, 0xFD), 0));
+                brush.GradientStops.Add(new GradientStop(
+                    System.Windows.Media.Color.FromRgb(0xE9, 0xED, 0xF5), 1));
+            }
+            else
+            {
+                brush.GradientStops.Add(new GradientStop(
+                    System.Windows.Media.Color.FromRgb(0x0D, 0x10, 0x25), 0));
+                brush.GradientStops.Add(new GradientStop(
+                    System.Windows.Media.Color.FromRgb(0x07, 0x0B, 0x1C), 1));
+            }
+            brush.Freeze();
+            return brush;
         }
 
         private static Color DrawingColorFrom(System.Windows.Media.Color color)
