@@ -1100,7 +1100,9 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   }
 }
 
-/* 曲线悬停读数提示 */
+/* 曲线悬停读数提示
+   背景是固定深色(不跟主题), 所以文字也必须写死浅色 ——
+   用 var(--color-text-main) 时浅色主题下会变成深灰/黑字, 在深底上几乎看不见 */
 .chart-tooltip {
   position: absolute;
   z-index: 20;
@@ -1108,7 +1110,7 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   padding: 8px 10px;
   border-radius: 6px;
   background: rgba(17, 19, 25, 0.95);
-  border: 1px solid color-mix(in srgb, var(--color-text-main) 12%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   pointer-events: none;
 
@@ -1130,13 +1132,13 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   }
 
   .tt-label {
-    color: color-mix(in srgb, var(--color-text-main) 55%, transparent);
+    color: rgba(255, 255, 255, 0.55);
   }
 
   .tt-value {
     font-family: monospace;
     font-weight: 600;
-    color: color-mix(in srgb, var(--color-text-main) 88%, transparent);
+    color: rgba(255, 255, 255, 0.9);
   }
 
   .tt-learned {
@@ -1154,7 +1156,7 @@ function onNodeContextMenu(index: number, e: MouseEvent) {
   .tt-divider {
     margin-top: 4px;
     padding-top: 4px;
-    border-top: 1px dashed color-mix(in srgb, var(--color-text-main) 10%, transparent);
+    border-top: 1px dashed rgba(255, 255, 255, 0.12);
   }
 }
 

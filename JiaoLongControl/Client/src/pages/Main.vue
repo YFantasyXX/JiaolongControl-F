@@ -91,14 +91,14 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
             </button>
           </nav>
 
-          <!-- 底部工具/设置：独立渲染，触发设置页对应的事件 -->
-          <div class="pb-4 space-y-1.5">
+          <!-- 底部系统设置 + 收起侧边栏 -->
+          <div class="pb-4 pt-3 mt-3 space-y-2 border-t border-ink/[0.08]">
             <button
-              :title="collapsed ? '设置' : undefined"
+              :title="collapsed ? '系统设置' : undefined"
               :class="[
-                'w-full flex items-center rounded-[5px] transition-colors py-3',
-                collapsed ? 'justify-center px-0' : 'justify-between px-5',
-                store.SwitchPages === settingsNum ? 'text-ink' : 'text-gray-400 hover:text-ink',
+                'settings-entry w-full flex items-center rounded-lg transition-all duration-200 py-3',
+                collapsed ? 'justify-center px-0' : 'justify-between px-4',
+                store.SwitchPages === settingsNum ? 'active' : '',
               ]"
               @click="onClickMenuItem(settingsNum)"
             >
@@ -120,9 +120,9 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
                     ]"
                   />
                 </div>
-                <span v-if="!collapsed" class="font-medium text-[13px] tracking-wide">设置</span>
+                <span v-if="!collapsed" class="font-medium text-[13px] tracking-wide">系统设置</span>
               </div>
-              <icon-right v-if="!collapsed" />
+              <icon-right v-if="!collapsed" class="settings-entry-arrow" />
             </button>
 
             <!-- 收起 / 展开 -->
@@ -167,6 +167,37 @@ const mainNavItems = HomeCardType.filter((item) => item.num !== settingsNum)
 
 .sidebar-collapsed {
   width: 76px;
+}
+
+/* 底部「系统设置」做成独立描边卡片 + 分隔线:
+   它和上面的导航项(如「常规设置」)长得一样时容易被当成重复入口 */
+.settings-entry {
+  color: color-mix(in srgb, var(--color-text-main) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-text-main) 10%, transparent);
+  background: color-mix(in srgb, var(--color-text-main) 2%, transparent);
+}
+
+.settings-entry:hover {
+  color: var(--color-text-main);
+  border-color: color-mix(in srgb, var(--color-text-main) 22%, transparent);
+  background: color-mix(in srgb, var(--color-text-main) 6%, transparent);
+}
+
+.settings-entry.active {
+  color: var(--color-text-main);
+  border-color: color-mix(in srgb, #8b5cf6 45%, transparent);
+  background: color-mix(in srgb, #8b5cf6 12%, transparent);
+}
+
+.settings-entry-arrow {
+  opacity: 0.5;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.settings-entry:hover .settings-entry-arrow,
+.settings-entry.active .settings-entry-arrow {
+  opacity: 1;
+  transform: translateX(2px);
 }
 
 .collapse-btn {
