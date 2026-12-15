@@ -258,6 +258,21 @@ class Canvas:
             f.write(hdr + dib + data)
 
 
+def save_bmp32(path, w, h, rgba_rows):
+    """32 位 BMP (BI_RGB, 直通 alpha), Inno Setup 配 WizardImageAlphaFormat=defined 使用。"""
+    data = bytearray()
+    for y in range(h - 1, -1, -1):
+        row = rgba_rows[y]
+        for x in range(w):
+            r, g, b, a = row[x]
+            data += bytes((b, g, r, a))
+    filesize = 54 + len(data)
+    hdr = b"BM" + struct.pack("<IHHI", filesize, 0, 0, 54)
+    dib = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 32, 0, len(data), 2835, 2835, 0, 0)
+    with open(path, "wb") as f:
+        f.write(hdr + dib + data)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     icon = decode_png(read_ico_png(ICO))
@@ -286,19 +301,23 @@ def main():
     c.hline(298, 16, 148, (30, 36, 66), (16, 20, 40))
     c.save_bmp(os.path.join(OUT, "wizard-side.bmp"))
 
-    # 右上 55x55
-    s = Canvas(55, 55)
-    s.fill_vgrad((20, 24, 52), (9, 13, 32))
-    s.glow(40, 10, 42, (138, 43, 226), 0.35)
-    s.draw_icon(icon, 7, 7, 41, radius=9)
-    # 1px 紫色描边
-    for x in range(55):
-        s.blend_rgba(x, 0, 139, 92, 246, 170)
-        s.blend_rgba(x, 54, 139, 92, 246, 110)
-    for y in range(55):
-        s.blend_rgba(0, y, 139, 92, 246, 170)
-        s.blend_rgba(54, y, 139, 92, 246, 110)
-    s.save_bmp(os.path.join(OUT, "wizard-small.bmp"))
+    # 右上 55x55: 透明底 32 位 BMP + 圆角图标, 随向导页眉深浅主题自适应
+    size = 55
+    ico = resize(icon, 45, 45)
+    _, _, ipx = ico
+    rows = [[(255, 255, 255, 0) for _ in range(size)] for _ in range(size)]
+    radius = 10
+    for y in range(45):
+        for x in range(45):
+            r, g, b, a = ipx[y][x]
+            cx, cy = x + 0.5, y + 0.5
+            dx = max(radius - cx, cx - (45 - radius), 0)
+            dy = max(radius - cy, cy - (45 - radius), 0)
+            cov = max(0.0, min(1.0, (radius + 0.5) - (dx * dx + dy * dy) ** 0.5))
+            aa = int(a * cov)
+            if aa > 0:
+                rows[5 + y][5 + x] = (r, g, b, aa)
+    save_bmp32(os.path.join(OUT, "wizard-small.bmp"), size, size, rows)
     print("ok", os.listdir(OUT))
 
 

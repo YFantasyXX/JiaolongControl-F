@@ -61,9 +61,11 @@ SetupIconFile=..\JiaoLongControl\Server\Resources\Icons\app.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; 品牌向导图: 左侧竖幅(164x314)与右上角标(55x55), 由 tools/make-installer-assets.py 生成
+; 品牌向导图: 左侧竖幅(164x314)与右上角标(55x55, 透明底32位BMP), 由 tools/make-installer-assets.py 生成
+; 右上角标带 alpha 通道, 随向导页眉深浅底色自适应; 左侧竖幅为 24 位 BMP 不受该指令影响
 WizardImageFile=installer-assets\wizard-side.bmp
 WizardSmallImageFile=installer-assets\wizard-small.bmp
+WizardImageAlphaFormat=defined
 
 ; 升级时若程序仍在托盘运行(或旧版本残留进程), 必须强制结束, 否则新版本启动会被
 ; 单实例 Mutex 拦下、显示"程序已在运行中"。force 不用 Restart Manager 询问用户,
