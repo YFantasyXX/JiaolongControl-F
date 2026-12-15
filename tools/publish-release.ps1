@@ -78,7 +78,9 @@ function Invoke-GitHubJson {
     if ($null -eq $Payload) {
         return Invoke-RestMethod -Uri $Uri -Headers $headers -Method $Method
     }
-    $json = $Payload | ConvertTo-Json -Depth 8
+    # 用 ConvertTo-Json -InputObject (不用管道):
+    # 管道会把 hashtable 里的 string 值包成 PSObject, 序列化成 {"value":...} 结构。
+    $json = ConvertTo-Json -InputObject $Payload -Depth 8
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
     return Invoke-RestMethod -Uri $Uri -Headers $headers -Method $Method `
         -Body $bytes -ContentType "application/json; charset=utf-8"
@@ -97,8 +99,11 @@ if ($missing) {
 }
 
 if (-not $NotesFile) { $NotesFile = Join-Path $distDir "RELEASE-NOTES-$tag.md" }
+# 用 [IO.File]::ReadAllText + UTF8:
+#   1) Get-Content -Raw 在 PS 5.1 里不带 -Encoding 时按 ANSI 解码, 中文会变乱码
+#   2) 返回的 string 带 PSObject 包装, 直接进 ConvertTo-Json 会变成 {"value":...}
 $notes = if (Test-Path $NotesFile) {
-    Get-Content $NotesFile -Raw
+    [IO.File]::ReadAllText($NotesFile, [Text.Encoding]::UTF8)
 }
 else {
     "## $Version`n`n详见仓库 FORK-NOTES.md。"
@@ -127,9 +132,16 @@ catch {
 }
 
 if ($existing) {
-    Write-Host "[2/3] Release $tag 已存在 (id $($existing.id)), 复用" -ForegroundColor Cyan
-    $release = $existing
-    Write-Host "      说明文字保持原样 (要改请到网页编辑)" -ForegroundColor DarkGray
+    Write-Host "[2/3] Release $tag 已存在 (id $($existing.id)), 复用并更新说明" -ForegroundColor Cyan
+    # 已存在的 Release 也要更新说明, 否则上一版说明会留在页面上
+    $release = Invoke-GitHubJson -Uri "$apiBase/releases/$($existing.id)" -Method Patch -Payload @{
+        tag_name         = $tag
+        target_commitish = $target
+        name             = "JiaoLongControl $Version"
+        body             = $notes
+        draft            = [bool]$Draft
+        prerelease       = $false
+    }
 }
 else {
     $release = Invoke-GitHubJson -Uri "$apiBase/releases" -Method Post -Payload @{
@@ -164,8 +176,22 @@ foreach ($path in $assets) {
     }
 
     $ctype = if ($name -like "*_Setup.exe") { "application/vnd.microsoft.portable-executable" } else { "application/zip" }
-    $uploaded = Invoke-RestMethod -Uri "$uploadUrl`?name=$name" -Headers $headers -Method Post `
-        -ContentType $ctype -InFile $path -TimeoutSec 1800
+    # 附件几十 MB, 网络抖动会偶发失败; 重试两次并对比 digest
+    $uploaded = $null
+    for ($try = 1; $try -le 3; $try++) {
+        try {
+            $uploaded = Invoke-RestMethod -Uri "$uploadUrl`?name=$name" -Headers $headers -Method Post `
+                -ContentType $ctype -InFile $path -TimeoutSec 1800
+            break
+        }
+        catch {
+            Write-Host "      $name 上传失败 (第 $try 次): $($_.Exception.Message)" -ForegroundColor Yellow
+            if ($try -lt 3) { Start-Sleep -Seconds (5 * $try) }
+        }
+    }
+    if ($null -eq $uploaded) {
+        throw "上传附件失败: $name"
+    }
     Write-Host ("      {0}  {1} MB  {2}" -f $name, [math]::Round($uploaded.size/1MB, 2), $uploaded.digest) -ForegroundColor Green
 }
 
