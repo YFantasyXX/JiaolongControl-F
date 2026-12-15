@@ -9,7 +9,7 @@
 ;   2. 自动更新 (InnoUpdater) 会以 /SILENT /SUPPRESSMSGBOXES /NORESTART 运行本安装包,
 ;      因此不要在这里依赖任何交互向导页。
 
-#define MyAppName "JiaoLongControl"
+#define MyAppName "JiaoLong Control-F"
 #define MyAppExeName "JiaoLongControl.exe"
 #define MyAppPublisher "YFantasyXX"
 #define MyAppURL "https://github.com/YFantasyXX/JiaolongControl-F"
@@ -42,6 +42,8 @@ AppUpdatesURL={#MyAppURL}
 VersionInfoVersion={#AppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#AppVersion}
 
 DefaultDirName={autopf}\JiaoLongControl
 DefaultGroupName={#MyAppName}
@@ -59,6 +61,9 @@ SetupIconFile=..\JiaoLongControl\Server\Resources\Icons\app.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; 品牌向导图: 左侧竖幅(164x314)与右上角标(55x55), 由 tools/make-installer-assets.py 生成
+WizardImageFile=installer-assets\wizard-side.bmp
+WizardSmallImageFile=installer-assets\wizard-small.bmp
 
 ; 升级时若程序仍在托盘运行(或旧版本残留进程), 必须强制结束, 否则新版本启动会被
 ; 单实例 Mutex 拦下、显示"程序已在运行中"。force 不用 Restart Manager 询问用户,
@@ -73,6 +78,19 @@ UninstallDisplayName={#MyAppName} {#AppVersion}
 ; 只保留简体中文: 单语言时不会先弹语言选择框, 双击即进中文向导。
 ; 需要英文界面时加回: Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "lang\ChineseSimplified.isl"
+
+[Messages]
+; 覆盖安装向导几处关键文案, 去掉默认系统味的套话, 改成本软件的说明
+SetupWindowTitle=安装 - %1
+WelcomeLabel1=欢迎安装 [name]
+WelcomeLabel2=本向导将把 [name/ver] 安装到您的电脑。%n%n安装过程会自动更新驱动服务与开机启动项，无需手动关闭其他程序；点击“下一步”继续。
+WizardReady=准备安装
+WizardPreparing=正在准备安装
+WizardInstalling=正在安装
+FinishedHeadingLabel=[name] 安装完成
+FinishedLabel=已将 [name/ver] 安装到您的电脑。%n%n点击“完成”立即启动软件。
+FinishedLabelNoIcons=已将 [name/ver] 安装到您的电脑。%n%n点击“完成”立即启动软件。
+ClickFinish=点击“完成”退出安装程序并启动软件。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -108,31 +126,60 @@ const
 { 先优雅关闭: 程序 OnExit 会 StopService + DeleteService 卸载内核驱动, 从而释放 .sys 文件锁。
   再强杀兜底。顺序不能反 —— 直接 force 杀进程会跳过 Dispose, 驱动残留在内核里,
   之后覆盖 Drivers\Blding\JiaoLongDriver64.sys 就报 "DeleteFile 失败; 错误代码 5 拒绝访问"。 }
-procedure StopRunningApp;
+function IsAppRunning: Boolean;
 var
   ResultCode: Integer;
 begin
-  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM ' + AppExeName + ' >nul 2>&1',
+  Exec(ExpandConstant('{cmd}'),
+       '/c tasklist /FI "IMAGENAME eq ' + AppExeName + '" /NH 2>nul | find /I "' + AppExeName + '" >nul 2>&1',
        '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(2500);
-  Exec(ExpandConstant('{cmd}'), '/c taskkill /F /IM ' + AppExeName + ' >nul 2>&1',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := ResultCode = 0;
 end;
 
-{ 驱动服务还在注册/运行状态时, .sys 被内核锁定, 必须 stop + delete 才能覆盖 }
+{ 先优雅关闭: 程序 OnExit 会 StopService + DeleteService 卸载内核驱动, 从而释放 .sys 文件锁。
+  再强杀兜底。顺序不能反 —— 直接 force 杀进程会跳过 Dispose, 驱动残留在内核里,
+  之后覆盖 Drivers\Blding\JiaoLongDriver64.sys 就报 "DeleteFile 失败; 错误代码 5 拒绝访问"。
+  优化: 进程本就不存在时零等待直接返回; 存在时改为轮询, 通常 0.4s 内退出, 不再固定睡 2.5s。 }
+procedure StopRunningApp;
+var
+  ResultCode, I: Integer;
+begin
+  if not IsAppRunning then Exit;
+
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM ' + AppExeName,
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  for I := 1 to 15 do
+  begin
+    Sleep(200);
+    if not IsAppRunning then Exit;
+  end;
+
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ' + AppExeName,
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  for I := 1 to 10 do
+  begin
+    Sleep(150);
+    if not IsAppRunning then Exit;
+  end;
+end;
+
+{ 驱动服务还在注册/运行状态时, .sys 被内核锁定, 必须 stop + delete 才能覆盖。
+  优化: 服务本来就不存在/未运行时不再固定等待 2s。 }
 procedure RemoveDriverService;
 var
-  ResultCode: Integer;
+  StopCode, DelCode: Integer;
 begin
-  Exec(ExpandConstant('{cmd}'), '/c sc stop ' + DriverServiceName + ' >nul 2>&1',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{cmd}'), '/c sc delete ' + DriverServiceName + ' >nul 2>&1',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(2000); { 等内核真正释放文件句柄 }
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop ' + DriverServiceName,
+       '', SW_HIDE, ewWaitUntilTerminated, StopCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'delete ' + DriverServiceName,
+       '', SW_HIDE, ewWaitUntilTerminated, DelCode);
+  if (StopCode = 0) or (DelCode = 0) then
+    Sleep(1500); { 等内核真正释放文件句柄 }
 end;
 
 { 最后一道保险: 直接删掉旧的 .sys。删成功说明锁已释放, 随后 [Files] 会重新拷入新文件;
-  删不掉也不致命 —— 用户可以在覆盖失败提示里选「跳过此文件」, 驱动没改动时不影响使用。 }
+  删不掉也不致命 —— 用户可以在覆盖失败提示里选「跳过此文件」, 驱动没改动时不影响使用。
+  优化: 删除成功后立即退出, 不再白睡 800ms。 }
 procedure TryRemoveOldSys;
 var
   Target: string;
@@ -144,8 +191,16 @@ begin
     if not FileExists(Target) then Exit;
     Exec(ExpandConstant('{cmd}'), '/c del /f /q "' + Target + '" >nul 2>&1',
          '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(800);
+    if not FileExists(Target) then Exit;
+    Sleep(600);
   end;
+end;
+
+{ 应用名从 JiaoLongControl 改为 JiaoLong Control-F 后, 清掉旧版留下的快捷方式, 避免出现两个图标 }
+procedure RemoveLegacyShortcuts;
+begin
+  DeleteFile(ExpandConstant('{autoprograms}\JiaoLongControl.lnk'));
+  DeleteFile(ExpandConstant('{autodesktop}\JiaoLongControl.lnk'));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -153,6 +208,7 @@ begin
   StopRunningApp;
   RemoveDriverService;
   TryRemoveOldSys;
+  RemoveLegacyShortcuts;
   Result := '';
 end;
 

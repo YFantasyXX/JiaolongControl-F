@@ -55,15 +55,17 @@
 }
 
 @layer components {
-  /* 严格对标图中 32px 圆角的卡片 */
+  /* 严格对标图中 32px 圆角的卡片
+   * 性能: 去掉 backdrop-blur(3xl=64px), WebView2 下大面积 backdrop-filter 每帧都要重采样,
+   * 页面内图表/心电图/侧边栏动画一动就整屏重合成。改用稍高不透明度的纯色底, 观感几乎一致。 */
   .glass-card {
-    @apply bg-cyber-card/60 backdrop-blur-3xl border border-ink/[0.04] rounded-[32px];
+    @apply bg-cyber-card/75 border border-ink/[0.04] rounded-[32px];
     box-shadow: 0 20px 50px var(--color-shadow-card);
   }
 
   /* 页面内容面板卡: 各页卡片的统一底座, 追加类放后面(p-6/space-y-* 等)覆盖 */
   .panel-card {
-    @apply bg-panel/60 backdrop-blur-md border border-ink/[0.05] rounded-xl p-5 shadow-lg;
+    @apply bg-panel/75 border border-ink/[0.05] rounded-xl p-5 shadow-lg;
   }
 
 /* 侧边栏激活项 */
@@ -230,5 +232,17 @@ html:not([data-theme='light']) .arco-modal-mask {
   100% {
     opacity: 0;
     transform: scale(0.96) translateY(-6px);
+  }
+}
+
+/* 尊重系统"减少动态效果": 关闭装饰性循环/弹出动画, 只保留必要的状态变化 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

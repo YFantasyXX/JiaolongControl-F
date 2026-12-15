@@ -35,7 +35,7 @@ function select(mode: ThemeMode) {
         <button
           v-for="opt in options"
           :key="opt.value"
-          class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
           :class="
             current === opt.value
               ? 'bg-cyber-purple text-white shadow-[0_0_10px_var(--color-glow-purple)]'

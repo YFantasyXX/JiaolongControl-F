@@ -258,7 +258,7 @@ onMounted(() => {
                       ? 'bg-cyber-purple text-white shadow-[0_0_10px_var(--color-glow-purple)]'
                       : 'text-muted hover:text-ink'
                   "
-                  class="flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer"
+                  class="flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer"
                   @click="selectPosition(opt.value)"
                 >
                   {{ opt.label }}

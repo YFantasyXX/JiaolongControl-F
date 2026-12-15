@@ -12,7 +12,7 @@ const currentComponent = computed(
 
 <template>
   <div class="rightSide relative">
-    <transition mode="out-in">
+    <transition name="page-fade" mode="out-in">
       <Suspense>
         <template #default>
           <component :is="currentComponent" :key="store.SwitchPages" />
@@ -53,5 +53,27 @@ const currentComponent = computed(
 .rightSide {
   width: 100%;
   height: 100%;
+}
+
+/* 页面切换: 只动 opacity/transform (合成层), 短时长避免拖慢交互 */
+.page-fade-enter-active {
+  transition: opacity 0.14s ease-out, transform 0.14s ease-out;
+}
+.page-fade-leave-active {
+  transition: opacity 0.08s ease-in;
+}
+.page-fade-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+.page-fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-fade-enter-active,
+  .page-fade-leave-active {
+    transition: none;
+  }
 }
 </style>

@@ -176,14 +176,14 @@ function handleReset() {
           <!-- 模拟键盘面板 -->
           <div class="w-full flex justify-center py-4">
             <div
-              class="relative w-full max-w-[640px] h-[190px] bg-[#12131e] rounded-xl p-3.5 border border-ink/10 overflow-hidden transition-all duration-300"
+              class="relative w-full max-w-[640px] h-[190px] bg-[#12131e] rounded-xl p-3.5 border border-ink/10 overflow-hidden transition duration-300"
               :style="{
                 boxShadow: `0 10px 30px rgba(0, 0, 0, 0.6), 0 0 ${LightBrightness * 12}px rgba(${color.red}, ${color.green}, ${color.blue}, ${LightBrightness * 0.25})`,
               }"
             >
               <!-- 灯光溢出画幅 -->
               <div
-                class="absolute inset-0 pointer-events-none transition-all duration-300"
+                class="absolute inset-0 pointer-events-none transition duration-300"
                 :class="{ 'gradient-glow': gradientRunning }"
                 :style="{
                   background: `radial-gradient(circle at center, rgba(${color.red}, ${color.green}, ${color.blue}, ${LightBrightness * 0.2}) 0%, transparent 85%)`,
@@ -195,10 +195,10 @@ function handleReset() {
                 <div
                   v-for="i in 52"
                   :key="i"
-                  class="bg-[#1a1b2b]/90 border border-ink/[0.06] rounded flex items-center justify-center relative overflow-hidden transition-all duration-300"
+                  class="bg-[#1a1b2b]/90 border border-ink/[0.06] rounded flex items-center justify-center relative overflow-hidden transition duration-300"
                 >
                   <div
-                    class="absolute inset-0 opacity-40 blur-[3px] transition-all duration-300"
+                    class="absolute inset-0 opacity-40 blur-[3px] transition duration-300"
                     :class="{ 'gradient-glow': gradientRunning }"
                     :style="{
                       backgroundColor: `rgb(${color.red}, ${color.green}, ${color.blue})`,
@@ -221,7 +221,7 @@ function handleReset() {
             <div
               v-for="preset in colorPresets"
               :key="preset.name"
-              class="border border-ink/[0.05] hover:border-ink/20 bg-panel hover:bg-panel-active rounded-xl p-3 cursor-pointer transition-all duration-300 flex flex-col items-center gap-2 group"
+              class="border border-ink/[0.05] hover:border-ink/20 bg-panel hover:bg-panel-active rounded-xl p-3 cursor-pointer transition duration-300 flex flex-col items-center gap-2 group"
               :class="{ 'opacity-40 pointer-events-none': gradientRunning }"
               @click="applyPreset(preset)"
             >
@@ -367,7 +367,7 @@ function handleReset() {
 
           <button
             :disabled="loading || gradientRunning"
-            class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition-all shadow-[0_0_15px_rgba(138,43,226,0.3)]"
+            class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition shadow-[0_0_15px_rgba(138,43,226,0.3)]"
             @click="handleApply"
           >
             {{ loading ? '应用中...' : '应用' }}
@@ -383,7 +383,7 @@ function handleReset() {
         >
           <h2 class="text-[13px] font-semibold text-gray-300">当前配色方案</h2>
           <div
-            class="w-full h-24 rounded-xl border border-ink/10 flex flex-col justify-end p-3 transition-all duration-300 shadow-lg relative overflow-hidden"
+            class="w-full h-24 rounded-xl border border-ink/10 flex flex-col justify-end p-3 transition duration-300 shadow-lg relative overflow-hidden"
             :style="{ backgroundColor: `rgb(${color.red}, ${color.green}, ${color.blue})` }"
           >
             <div class="absolute inset-0 bg-black/20 backdrop-blur-[1px]"></div>

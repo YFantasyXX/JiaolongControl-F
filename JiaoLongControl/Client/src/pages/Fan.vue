@@ -137,13 +137,13 @@ async function handleRemoveFanClick() {
             <div class="grid grid-cols-2 gap-4 mt-2">
               <button
                 :disabled="loading"
-                class="text-xs font-semibold text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 py-2.5 rounded-lg transition-all shadow-[0_0_15px_rgba(138,43,226,0.3)]"
+                class="text-xs font-semibold text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 py-2.5 rounded-lg transition shadow-[0_0_15px_rgba(138,43,226,0.3)]"
                 @click="handleClick"
               >
                 {{ loading ? '应用中...' : '应用设定' }}
               </button>
               <button
-                class="text-xs font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] py-2.5 rounded-lg transition-all"
+                class="text-xs font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] py-2.5 rounded-lg transition"
                 @click="handleRemoveFanClick"
               >
                 移除限制
@@ -195,7 +195,7 @@ async function handleRemoveFanClick() {
               <template v-else>未使用预设值（{{ FanPageStore.ManualFanSpeed }} RPM）</template>
             </span>
             <button
-              class="text-xs font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] px-4 py-1.5 rounded-lg transition-all"
+              class="text-xs font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] px-4 py-1.5 rounded-lg transition"
               @click="handleRemoveFanClick"
             >
               解除锁定

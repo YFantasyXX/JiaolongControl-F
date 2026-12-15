@@ -159,7 +159,7 @@ onUnmounted(() => {
         <button
           v-if="!info?.HasUpdate"
           :disabled="checking"
-          class="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-300 border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.06] disabled:opacity-50 transition-all"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-300 border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.06] disabled:opacity-50 transition"
           @click="check"
         >
           {{ checking ? '检查中...' : '检查更新' }}
@@ -167,14 +167,14 @@ onUnmounted(() => {
         <template v-else>
           <button
             :disabled="installing"
-            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-70 transition-all min-w-[112px]"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-70 transition min-w-[112px]"
             @click="install(false)"
           >
             {{ installButtonText }}
           </button>
           <button
             :disabled="installing"
-            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-300 border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.06] disabled:opacity-50 transition-all"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-300 border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.06] disabled:opacity-50 transition"
             title="直连 GitHub 太慢时用国内镜像下载同一个安装包"
             @click="install(true)"
           >
@@ -201,7 +201,7 @@ onUnmounted(() => {
     </div>
     <div class="h-1.5 rounded-full bg-ink/[0.08] overflow-hidden">
       <div
-        class="h-full rounded-full bg-gradient-to-r from-purple-500 to-indigo-400 transition-all duration-200"
+        class="h-full rounded-full bg-gradient-to-r from-purple-500 to-indigo-400 transition-[width] duration-200"
         :class="{ 'animate-pulse': progress.Total <= 0 && progress.State === 'downloading' }"
         :style="{
           width:

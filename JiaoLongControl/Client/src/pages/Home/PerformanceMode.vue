@@ -23,7 +23,7 @@ const emit = defineEmits<{
         v-for="mode in modes"
         :key="mode.id"
         :class="[
-          'group py-6 rounded-2xl flex flex-col items-center justify-center gap-3 transition-all duration-300',
+          'group py-6 rounded-2xl flex flex-col items-center justify-center gap-3 transition duration-300',
           mode.active
             ? 'mode-btn-active bg-purple-900/20 border'
             : 'bg-panel-raised border border-ink/[0.06] hover:bg-ink/5',
@@ -32,12 +32,12 @@ const emit = defineEmits<{
       >
         <span
           v-if="mode.active"
-          class="icon-mask icon-silhouette-accent w-10 h-10 transition-all duration-300 opacity-100 scale-110"
+          class="icon-mask icon-silhouette-accent w-10 h-10 transition duration-300 opacity-100 scale-110"
           :style="{ WebkitMaskImage: `url(${mode.icon})`, maskImage: `url(${mode.icon})` }"
         ></span>
         <span
           v-else
-          class="icon-mask icon-silhouette w-10 h-10 transition-all duration-300 opacity-65 group-hover:opacity-100"
+          class="icon-mask icon-silhouette w-10 h-10 transition duration-300 opacity-65 group-hover:opacity-100"
           :style="{ WebkitMaskImage: `url(${mode.icon})`, maskImage: `url(${mode.icon})` }"
         ></span>
         <span :class="['text-xs', mode.active ? 'text-ink font-medium' : 'text-gray-400']">{{

@@ -135,7 +135,7 @@ onMounted(() => {
                     ? '!bg-emerald-600/20 !text-emerald-400 !border-emerald-500/30 hover:!bg-emerald-600/30'
                     : '!bg-ink/[0.04] !text-muted !border-ink/[0.08] hover:!text-ink'
                 "
-                class="px-3 py-2.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer text-left"
+                class="px-3 py-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer text-left"
                 @click="toggleLock(item.key)"
               >
                 <div>{{ item.label }}</div>

@@ -375,22 +375,24 @@ const lineChartOption = computed(() => ({
                 <stop offset="50%" stop-color="#3B82F6" stop-opacity="0.8" />
                 <stop offset="100%" stop-color="#10B981" stop-opacity="1" />
               </linearGradient>
-              <!-- 霓虹发光滤镜 -->
-              <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-                <feGaussianBlur stdDeviation="1.2" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
             </defs>
+            <!-- 外层宽线 + 低不透明度模拟霓虹光晕: 替代 feGaussianBlur 滤镜
+                 (SVG 滤镜每帧重算 GPU 高斯模糊, 10fps 下一直占着合成线程) -->
+            <polyline
+              fill="none"
+              stroke="url(#ecgGrad)"
+              stroke-width="5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              opacity="0.22"
+              :points="ecgPointsString"
+            />
             <polyline
               fill="none"
               stroke="url(#ecgGrad)"
               stroke-width="2"
               stroke-linecap="round"
               stroke-linejoin="round"
-              filter="url(#glow)"
               :points="ecgPointsString"
             />
           </svg>
@@ -409,7 +411,7 @@ const lineChartOption = computed(() => ({
       <div class="col-span-4 glass-card p-6 flex flex-col">
         <h2 class="text-[15px] font-medium text-ink/90 mb-2">温度曲线</h2>
         <div class="flex-1">
-          <VChart :option="lineChartOption" autoresize />
+          <VChart :option="lineChartOption" :update-options="{lazyUpdate: true}" autoresize />
         </div>
       </div>
     </div>

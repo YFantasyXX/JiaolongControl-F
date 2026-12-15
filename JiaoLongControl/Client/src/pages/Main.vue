@@ -57,7 +57,7 @@ const mainNavItems = computed(() => {
               :key="item.num"
               :title="collapsed ? item.title : undefined"
               :class="[
-                'group w-full flex items-center rounded-[5px] transition-all duration-300',
+                'group w-full flex items-center rounded-[5px] transition duration-300',
                 collapsed ? 'justify-center px-0 py-3' : 'gap-4 px-5 py-3.5',
                 store.SwitchPages === item.num
                   ? 'nav-item-active'
@@ -75,12 +75,12 @@ const mainNavItems = computed(() => {
                 <!-- 1. 背景氛围炫光 -->
                 <span
                   v-if="store.SwitchPages === item.num"
-                  class="absolute w-5 h-5 bg-blue-500/40 rounded-full blur-[8px] animate-pulse pointer-events-none"
+                  class="sidebar-glow absolute w-6 h-6 rounded-full animate-pulse pointer-events-none"
                 ></span>
 
                 <!-- 2. 图标本身 (PNG 以 alpha 遮罩 + currentColor 填色: 深色白 / 浅色黑) -->
                 <span
-                  class="icon-mask icon-silhouette relative z-10 w-full h-full transition-all duration-300"
+                  class="icon-mask icon-silhouette relative z-10 w-full h-full transition duration-300"
                   :class="
                     store.SwitchPages === item.num
                       ? 'opacity-100'
@@ -100,7 +100,7 @@ const mainNavItems = computed(() => {
             <button
               :title="collapsed ? '系统设置' : undefined"
               :class="[
-                'settings-entry w-full flex items-center rounded-lg transition-all duration-200 py-3',
+                'settings-entry w-full flex items-center rounded-lg transition duration-200 py-3',
                 collapsed ? 'justify-center px-0' : 'justify-between px-4',
                 store.SwitchPages === settingsNum ? 'active' : '',
               ]"
@@ -111,13 +111,13 @@ const mainNavItems = computed(() => {
                   <!-- 设置图标背景氛围炫光 -->
                   <span
                     v-if="store.SwitchPages === settingsNum"
-                    class="absolute w-5 h-5 bg-blue-500/40 rounded-full blur-[8px] animate-pulse pointer-events-none"
+                    class="sidebar-glow absolute w-6 h-6 rounded-full animate-pulse pointer-events-none"
                   ></span>
 
                   <!-- 设置图标轮廓发光 -->
                   <icon-settings
                     :class="[
-                      'text-lg relative z-10 transition-all duration-300',
+                      'text-lg relative z-10 transition duration-300',
                       store.SwitchPages === settingsNum
                         ? 'text-blue-400 drop-shadow-[0_0_6px_rgba(59,130,246,0.9)]'
                         : '',
@@ -163,6 +163,12 @@ const mainNavItems = computed(() => {
 <style scoped>
 .sidebar {
   transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 导航选中态底光: 用径向渐变代替 blur 滤镜 (动画只改 opacity, 不每帧重算高斯模糊) */
+.sidebar-glow {
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.55) 0%, rgba(59, 130, 246, 0) 70%);
+  will-change: opacity;
 }
 
 .sidebar-expanded {
@@ -215,7 +221,7 @@ const mainNavItems = computed(() => {
   color: color-mix(in srgb, var(--color-text-main) 45%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-text-main) 8%, transparent);
   background: color-mix(in srgb, var(--color-text-main) 2%, transparent);
-  transition: all 0.15s ease;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .collapse-btn:hover {

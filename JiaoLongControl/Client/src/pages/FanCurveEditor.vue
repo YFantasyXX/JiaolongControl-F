@@ -78,7 +78,7 @@
                 <a-radio value="GPU">GPU 曲线</a-radio>
               </a-radio-group>
               <button
-                class="text-xs font-semibold text-rose-400 border border-rose-500/20 bg-rose-500/10 hover:bg-rose-500 hover:text-white px-4 py-1.5 rounded-lg transition-all"
+                class="text-xs font-semibold text-rose-400 border border-rose-500/20 bg-rose-500/10 hover:bg-rose-500 hover:text-white px-4 py-1.5 rounded-lg transition"
                 @click="handleRemoveFanClick"
               >
                 移除转速设置
@@ -545,7 +545,7 @@
             <div class="text-[12px] font-semibold text-gray-300">学习偏移</div>
             <button
               :disabled="adaptiveLoading"
-              class="text-[11px] font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] disabled:opacity-50 px-3 py-1 rounded-lg transition-all"
+              class="text-[11px] font-semibold text-gray-300 hover:text-ink border border-ink/10 hover:border-ink/20 bg-ink/[0.02] hover:bg-ink/[0.05] disabled:opacity-50 px-3 py-1 rounded-lg transition"
               @click="handleResetAdaptive"
             >
               ⚙ {{ adaptiveLoading ? '重置中...' : '重置学习' }}

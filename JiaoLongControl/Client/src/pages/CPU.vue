@@ -243,7 +243,7 @@ async function handleCancel() {
               v-for="p in profiles"
               :key="p.key"
               :class="[
-                'border rounded-xl p-4 cursor-pointer transition-all duration-300 flex flex-col justify-between h-[96px]',
+                'border rounded-xl p-4 cursor-pointer transition duration-300 flex flex-col justify-between h-[96px]',
                 selectedProfile === p.key
                   ? 'profile-active border-cyber-purple bg-panel-active shadow-[0_0_15px_rgba(138,43,226,0.25)]'
                   : 'border-ink/[0.05] bg-panel hover:border-ink/10',
@@ -417,7 +417,7 @@ async function handleCancel() {
             </button>
             <button
               :disabled="loading"
-              class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition-all shadow-[0_0_15px_rgba(138,43,226,0.3)]"
+              class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition shadow-[0_0_15px_rgba(138,43,226,0.3)]"
               @click="handleApplyAll"
             >
               {{ loading ? '应用中...' : '应用' }}
