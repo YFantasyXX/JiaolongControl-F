@@ -171,6 +171,14 @@ export interface ThrmDeviceInfo {
   DeviceName: string
 }
 
+/** THRM 散热器遥测 (趋势图用) */
+export interface ThrmFanInfo {
+  /** 散热器当前风扇转速 (RPM) */
+  Rpm: number
+  /** 设备名 (如 BS3PRO) */
+  DeviceName: string
+}
+
 /** 常用 Bridge 端点类型映射: 与 C# Server 的控制器方法保持一致 */
 export interface BridgeApi {
   CPU: {
@@ -235,6 +243,8 @@ export interface BridgeApi {
     PullFromThrm(): HostBridgePromise<void>
     DetectDevice(): HostBridgePromise<ThrmDeviceInfo>
     SetEnabled(enabled: boolean): HostBridgePromise<void>
+    /** THRM 散热器当前风扇转速与设备名, 趋势图用; 未检测到设备时 Success=false */
+    GetFanRpm(): HostBridgePromise<ThrmFanInfo>
   }
   Update: {
     Version(): HostBridgePromise<string>
@@ -485,6 +495,7 @@ export const ThrmLink = {
   PullFromThrm: () => call(raw.ThrmLink.PullFromThrm()),
   DetectDevice: () => call(raw.ThrmLink.DetectDevice()),
   SetEnabled: (enabled: boolean) => call(raw.ThrmLink.SetEnabled(enabled)),
+  GetFanRpm: () => call(raw.ThrmLink.GetFanRpm()),
 }
 
 export const Update = {

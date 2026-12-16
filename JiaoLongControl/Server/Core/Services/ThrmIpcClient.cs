@@ -25,14 +25,14 @@ public sealed class ThrmIpcClient
     private static readonly Log Logger = Log.For<ThrmIpcClient>();
     private static int _requestSeq;
 
-    public static bool IsPipeAvailable()
+    public static bool IsPipeAvailable(int connectTimeoutMs = ConnectTimeoutMs)
     {
         foreach (var name in new[] { PrimaryPipe, LegacyPipe })
         {
             try
             {
                 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut);
-                pipe.Connect(ConnectTimeoutMs);
+                pipe.Connect(connectTimeoutMs);
                 return true;
             }
             catch (TimeoutException) { }

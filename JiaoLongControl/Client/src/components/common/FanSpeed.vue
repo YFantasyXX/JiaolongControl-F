@@ -1,20 +1,29 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref} from 'vue'
-import {CPU, Fan, NvidiaGpu} from '@/utils/bridge.ts'
+import {CPU, Fan, NvidiaGpu, ThrmLink} from '@/utils/bridge.ts'
 import {POLL_INTERVAL_FAN_SPEED} from '@/constants'
 
 /**
- * 实时趋势图: 温度 + 风扇转速 + CPU/GPU 功耗。
+ * 实时趋势图: 温度 + 风扇转速 + CPU/GPU 功耗 (+ THRM 散热器转速)。
  * 三条 Y 轴: 左=温度(℃), 右内=转速(RPM), 右外=功耗(W)。
- * 全部系列共用图例开关与悬浮读数 —— 鼠标一划就能看到同一时刻的六项值。
+ * 全部系列共用图例开关与悬浮读数 —— 鼠标一划就能看到同一时刻的各项值。
+ * 时间窗可选 (最近几分钟), 数据缓冲按最大窗口保留, 切换窗口不丢历史。
  *
  * bare: 去掉外层卡片外壳, 由调用方提供自己的卡片容器 (主页与其他页面卡片样式不同)。
  */
 const props = withDefaults(defineProps<{ bare?: boolean }>(), { bare: false })
 
 const INTERVAL = POLL_INTERVAL_FAN_SPEED
-const WINDOW_SECONDS = 300 // 保留 5 分钟
-const MAX_POINTS = Math.max(2, Math.round((WINDOW_SECONDS * 1000) / INTERVAL))
+/** 可选时间窗 (分钟) */
+const WINDOW_OPTIONS = [1, 3, 5, 10, 15, 30]
+const MAX_WINDOW_MINUTES = 30
+/** 缓冲按最大窗口保留; 显示时按所选窗口截取最近 N 个点 */
+const MAX_POINTS = Math.max(2, Math.round((MAX_WINDOW_MINUTES * 60 * 1000) / INTERVAL))
+const windowMinutes = ref(5)
+/** 当前窗口对应点数 */
+const windowPoints = computed(() =>
+  Math.max(2, Math.round((windowMinutes.value * 60 * 1000) / INTERVAL)),
+)
 
 const TEMP_MIN = 30
 const TEMP_MAX = 90
@@ -27,6 +36,7 @@ const COLOR = {
   gpuTemp: '#F59E0B',
   cpuFan: '#10B981',
   gpuFan: '#8B5CF6',
+  thrmFan: '#EC4899',
   cpuPower: '#F43F5E',
   gpuPower: '#22D3EE',
 } as const
@@ -34,20 +44,25 @@ const COLOR = {
 type SeriesKey = keyof typeof COLOR
 type Axis = 'temp' | 'rpm' | 'power'
 
-const SERIES: { key: SeriesKey; label: string; axis: Axis; unit: string }[] = [
+/** THRM 散热器设备名 (如 BS3PRO), 来自 GetDeviceStatus; 未检测到时用通用名 */
+const thrmName = ref('散热器')
+
+const SERIES = computed<{ key: SeriesKey; label: string; axis: Axis; unit: string }[]>(() => [
   { key: 'cpuTemp', label: 'CPU', axis: 'temp', unit: '°C' },
   { key: 'gpuTemp', label: 'GPU', axis: 'temp', unit: '°C' },
   { key: 'cpuFan', label: 'CPU 风扇', axis: 'rpm', unit: 'RPM' },
   { key: 'gpuFan', label: 'GPU 风扇', axis: 'rpm', unit: 'RPM' },
+  { key: 'thrmFan', label: thrmName.value, axis: 'rpm', unit: 'RPM' },
   { key: 'cpuPower', label: 'CPU 功耗', axis: 'power', unit: 'W' },
   { key: 'gpuPower', label: 'GPU 功耗', axis: 'power', unit: 'W' },
-]
+])
 
 const visible = ref<Record<SeriesKey, boolean>>({
   cpuTemp: true,
   gpuTemp: true,
   cpuFan: true,
   gpuFan: true,
+  thrmFan: true,
   cpuPower: true,
   gpuPower: true,
 })
@@ -61,6 +76,7 @@ const data = ref<Record<SeriesKey, number[]>>({
   gpuTemp: [],
   cpuFan: [],
   gpuFan: [],
+  thrmFan: [],
   cpuPower: [],
   gpuPower: [],
 })
@@ -77,7 +93,12 @@ const chartW = computed(() => Math.max(0, width.value - PAD.left - PAD.right))
 const chartH = computed(() => Math.max(0, height.value - PAD.top - PAD.bottom))
 
 const rpmMax = computed(() => {
-  const peak = Math.max(...data.value.cpuFan, ...data.value.gpuFan, 0)
+  const peak = Math.max(
+    ...data.value.cpuFan,
+    ...data.value.gpuFan,
+    ...data.value.thrmFan,
+    0,
+  )
   return Math.max(RPM_AXIS_MIN, Math.ceil((peak * 1.15) / 1000) * 1000)
 })
 
@@ -87,9 +108,16 @@ const powerMax = computed(() => {
   return Math.max(POWER_AXIS_MIN, Math.ceil((peak * 1.15) / POWER_AXIS_STEP) * POWER_AXIS_STEP)
 })
 
-function xAt(i: number, len: number) {
-  if (len <= 1) return PAD.left
-  return PAD.left + (i / (MAX_POINTS - 1)) * chartW.value
+function xAt(slot: number) {
+  return PAD.left + (slot / Math.max(1, windowPoints.value - 1)) * chartW.value
+}
+
+/** 当前窗口实际显示的点数 (不足一个窗口时右对齐) */
+const shownCount = computed(() => Math.min(stamps.value.length, windowPoints.value))
+const shownStart = computed(() => stamps.value.length - shownCount.value)
+/** 原始缓冲下标 -> 窗口内 x 坐标 */
+function xOf(arrIdx: number) {
+  return xAt(windowPoints.value - shownCount.value + (arrIdx - shownStart.value))
 }
 
 function yTemp(v: number) {
@@ -108,7 +136,7 @@ function yPower(v: number) {
 }
 
 function axisOf(key: SeriesKey): Axis {
-  return SERIES.find((s) => s.key === key)?.axis ?? 'temp'
+  return SERIES.value.find((s) => s.key === key)?.axis ?? 'temp'
 }
 
 function yOf(key: SeriesKey, v: number) {
@@ -118,24 +146,28 @@ function yOf(key: SeriesKey, v: number) {
   return yTemp(v)
 }
 
-/** 折线点串: 数据不足时右对齐, 让曲线从右侧生长 */
+/** 折线点串: 只画当前窗口内的点; 数据不足时右对齐, 让曲线从右侧生长 */
 function pointsOf(key: SeriesKey) {
-  const arr = data.value[key]
-  const offset = MAX_POINTS - arr.length
-  return arr
-    .map((v, i) => `${xAt(offset + i, arr.length).toFixed(1)},${yOf(key, v).toFixed(1)}`)
-    .join(' ')
+  const all = data.value[key]
+  const n = shownCount.value
+  const start = shownStart.value
+  const offset = windowPoints.value - n
+  const pts: string[] = []
+  for (let i = 0; i < n; i++) {
+    pts.push(`${xAt(offset + i).toFixed(1)},${yOf(key, all[start + i]!).toFixed(1)}`)
+  }
+  return pts.join(' ')
 }
 
 const paths = computed(() => {
   const out = {} as Record<SeriesKey, string>
-  for (const s of SERIES) out[s.key] = pointsOf(s.key)
+  for (const s of SERIES.value) out[s.key] = pointsOf(s.key)
   return out
 })
 
 const latest = computed(() => {
   const out = {} as Record<SeriesKey, number>
-  for (const s of SERIES) {
+  for (const s of SERIES.value) {
     const arr = data.value[s.key]
     out[s.key] = arr.length ? arr[arr.length - 1]! : 0
   }
@@ -171,23 +203,24 @@ function fmtTime(ts: number) {
 }
 
 const xLabels = computed(() => {
-  const n = stamps.value.length
+  const n = shownCount.value
   if (n === 0) return [] as { x: number; text: string }[]
+  const start = shownStart.value
   const marks = [0, Math.floor(n / 2), n - 1].filter((i, idx, arr) => arr.indexOf(i) === idx && i >= 0)
   return marks.map((i) => ({
-    x: xAt(MAX_POINTS - n + i, n),
-    text: fmtTime(stamps.value[i]!),
+    x: xAt(windowPoints.value - n + i),
+    text: fmtTime(stamps.value[start + i]!),
   }))
 })
 
 function onMouseMove(e: MouseEvent) {
-  const n = stamps.value.length
+  const n = shownCount.value
   if (!container.value || n === 0) return
   const rect = container.value.getBoundingClientRect()
   const mx = e.clientX - rect.left - PAD.left
-  const slot = Math.round((mx / Math.max(1, chartW.value)) * (MAX_POINTS - 1))
-  const idx = slot - (MAX_POINTS - n)
-  hoverIndex.value = idx >= 0 && idx < n ? idx : null
+  const slot = Math.round((mx / Math.max(1, chartW.value)) * (windowPoints.value - 1))
+  const idx = slot - (windowPoints.value - n)
+  hoverIndex.value = idx >= 0 && idx < n ? shownStart.value + idx : null
 }
 
 function push(key: SeriesKey, v: number) {
@@ -201,6 +234,7 @@ async function poll() {
 
   let cpuFan = 0
   let gpuFan = 0
+  let thrmFan = 0
   let cpuTemp = 0
   let gpuTemp = 0
   let cpuPower = 0
@@ -244,10 +278,21 @@ async function poll() {
     console.error('读取GPU功耗失败:', e)
   }
 
+  try {
+    const t = await ThrmLink.GetFanRpm()
+    if (t?.Success && t.Data) {
+      thrmFan = Number(t.Data.Rpm) || 0
+      if (t.Data.DeviceName) thrmName.value = t.Data.DeviceName
+    }
+  } catch (e) {
+    console.error('读取 THRM 散热器转速失败:', e)
+  }
+
   push('cpuTemp', cpuTemp)
   push('gpuTemp', gpuTemp)
   push('cpuFan', cpuFan)
   push('gpuFan', gpuFan)
+  push('thrmFan', thrmFan)
   push('cpuPower', Math.round(cpuPower * 10) / 10)
   push('gpuPower', Math.round(gpuPower * 10) / 10)
 
@@ -283,16 +328,16 @@ const hoverValues = computed(() => {
   const i = hoverIndex.value
   if (i === null) return null
   const out = { time: fmtTime(stamps.value[i] ?? Date.now()) } as Record<string, string | number>
-  for (const s of SERIES) out[s.key] = data.value[s.key][i] ?? 0
+  for (const s of SERIES.value) out[s.key] = data.value[s.key][i] ?? 0
   return out as Record<SeriesKey, number> & { time: string }
 })
 
 /** tooltip 高度随系列数走, 加系列不用再手改 */
 const TIP_W = 172
-const TIP_H = 44 + SERIES.length * 18
+const TIP_H = 44 + SERIES.value.length * 18
 
 function fmtValue(key: SeriesKey, v: number) {
-  const unit = SERIES.find((s) => s.key === key)?.unit ?? ''
+  const unit = SERIES.value.find((s) => s.key === key)?.unit ?? ''
   if (unit === 'RPM') return `${Math.round(v)} RPM`
   if (unit === 'W') return `${v.toFixed(1)} W`
   return `${v}°C`
@@ -306,7 +351,13 @@ function fmtValue(key: SeriesKey, v: number) {
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
         实时运行趋势
       </h2>
-      <span class="text-[10px] text-gray-500 font-mono">最近 {{ WINDOW_SECONDS / 60 }} 分钟</span>
+      <a-select
+        v-model="windowMinutes"
+        size="mini"
+        style="width: 104px"
+      >
+        <a-option v-for="m in WINDOW_OPTIONS" :key="m" :value="m">最近 {{ m }} 分钟</a-option>
+      </a-select>
     </div>
 
     <!-- 图例: 点击切换显隐 -->
@@ -398,8 +449,8 @@ function fmtValue(key: SeriesKey, v: number) {
         <!-- 悬浮标线 -->
         <template v-if="hoverIndex !== null && hoverValues">
           <line
-            :x1="xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length)"
-            :x2="xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length)"
+            :x1="xOf(hoverIndex)"
+            :x2="xOf(hoverIndex)"
             :y1="PAD.top"
             :y2="PAD.top + chartH"
             class="hover-line"
@@ -408,7 +459,7 @@ function fmtValue(key: SeriesKey, v: number) {
             v-for="s in SERIES"
             v-show="visible[s.key]"
             :key="'h' + s.key"
-            :cx="xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length)"
+            :cx="xOf(hoverIndex)"
             :cy="yOf(s.key, hoverValues[s.key])"
             r="3"
             fill="#fff"
@@ -417,9 +468,9 @@ function fmtValue(key: SeriesKey, v: number) {
           />
           <g
             :transform="`translate(${
-              xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length) > width / 2
-                ? xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length) - (TIP_W + 12)
-                : xAt(MAX_POINTS - stamps.length + hoverIndex, stamps.length) + 12
+              xOf(hoverIndex) > width / 2
+                ? xOf(hoverIndex) - (TIP_W + 12)
+                : xOf(hoverIndex) + 12
             }, ${PAD.top + 4})`"
             style="pointer-events: none"
           >

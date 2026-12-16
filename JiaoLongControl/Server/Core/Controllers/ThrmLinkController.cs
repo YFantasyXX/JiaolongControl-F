@@ -97,6 +97,12 @@ public class ThrmLinkController : IDisposable
     private int _successCount;
     private int _failCount;
     private ThrmLinkState _cachedState = new();
+    // 趋势图读取散热器转速时的短探测缓存 (循环未运行时用)
+    private readonly object _fanProbeGate = new();
+    private DateTime _fanProbeAt = DateTime.MinValue;
+    private bool _fanProbeOk;
+    private int _fanProbeRpm;
+    private string _fanProbeName = "";
 
     public void Dispose()
     {
@@ -198,6 +204,61 @@ public class ThrmLinkController : IDisposable
         catch (Exception ex)
         {
             return new CommandResult(false, ex.Message, new { Present = false, DeviceName = "" });
+        }
+    }
+
+    /// <summary>
+    /// 读取 THRM 散热器 (如 BS3PRO) 当前风扇转速 (RPM) 与设备名。趋势图 2s 轮询一次。
+    /// 联动循环在跑时直接复用其遥测 (零管道开销); 未跑 (用户关闭联动) 时做一次短超时探测,
+    /// 结果缓存 5 秒, 避免每 2s 都去连不存在的管道阻塞调用线程。
+    /// </summary>
+    public CommandResult GetFanRpm()
+    {
+        try
+        {
+            if (_started)
+            {
+                lock (_syncGate)
+                {
+                    return new CommandResult(true, "成功", new
+                    {
+                        Rpm = _cachedState.FanRpm,
+                        DeviceName = _cachedState.DeviceName,
+                    });
+                }
+            }
+
+            var now = DateTime.UtcNow;
+            lock (_fanProbeGate)
+            {
+                if ((now - _fanProbeAt).TotalMilliseconds < 5000)
+                {
+                    return new CommandResult(_fanProbeOk, _fanProbeOk ? "成功" : "未检测到 THRM Core",
+                        new { Rpm = _fanProbeRpm, DeviceName = _fanProbeName });
+                }
+                _fanProbeAt = now;
+                bool present = ThrmIpcClient.IsPipeAvailable(300);
+                int rpm = 0;
+                string name = "";
+                if (present)
+                {
+                    var fan = _client.TryRequest("GetCurrentFanData");
+                    if (fan != null) rpm = (int)Math.Round(ReadDouble(fan, "currentRpm", "targetRpm"));
+                    var status = _client.TryRequest("GetDeviceStatus");
+                    if (status != null) name = ReadString(status, "model", "name", "deviceName", "deviceModel");
+                    if (!string.IsNullOrEmpty(name))
+                        lock (_syncGate) { _cachedState.DeviceName = name; }
+                }
+                _fanProbeOk = present;
+                _fanProbeRpm = rpm;
+                _fanProbeName = name;
+                return new CommandResult(present, present ? "成功" : "未检测到 THRM Core",
+                    new { Rpm = rpm, DeviceName = name });
+            }
+        }
+        catch (Exception ex)
+        {
+            return new CommandResult(false, ex.Message, new { Rpm = 0, DeviceName = "" });
         }
     }
 
