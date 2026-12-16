@@ -157,7 +157,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Row 3: 系统概览 & 实时运行趋势 (温度/转速/功耗 合并为一张图) -->
-    <div class="grid grid-cols-12 gap-6 h-[320px]">
+    <div class="grid grid-cols-12 gap-6 min-h-[320px]">
       <!-- 系统概览 -->
       <div class="col-span-4 glass-card p-6 flex flex-col">
         <h2 class="text-[15px] font-medium text-ink/90 mb-4">系统概览</h2>

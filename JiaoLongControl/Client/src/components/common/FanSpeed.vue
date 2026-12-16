@@ -354,7 +354,7 @@ function fmtValue(key: SeriesKey, v: number) {
       <a-select
         v-model="windowMinutes"
         size="mini"
-        style="width: 104px"
+        style="width: 126px"
       >
         <a-option v-for="m in WINDOW_OPTIONS" :key="m" :value="m">最近 {{ m }} 分钟</a-option>
       </a-select>
@@ -379,7 +379,7 @@ function fmtValue(key: SeriesKey, v: number) {
     <div
       ref="container"
       class="trend-container"
-      :class="{ 'flex-1 min-h-0': props.bare }"
+      :class="{ 'is-bare': props.bare }"
       @mousemove="onMouseMove"
       @mouseleave="hoverIndex = null"
     >
@@ -506,6 +506,13 @@ function fmtValue(key: SeriesKey, v: number) {
   height: 220px;
   position: relative;
   overflow: hidden;
+}
+
+/* bare 模式: 卡片高度由内容撑开, 图表用固定高度而非 flex-1 收缩,
+   否则图例换行后 SVG 高度仍按旧值绘制, 内容会溢出卡片压到下一行卡片上 */
+.trend-container.is-bare {
+  flex: none;
+  height: 200px;
 }
 
 svg {
