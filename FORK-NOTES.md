@@ -1,11 +1,12 @@
 # Fork 说明（自用修改版）
 
 本仓库是 [GaoXanSheng/JiaolongControl](https://github.com/GaoXanSheng/JiaolongControl) 的**个人自用分支**，
-在原版基础上增加了「自适应学习风扇曲线」和「THRM 外置散热器联动」两部分能力，并重做了风扇曲线编辑器的交互。
+在原版基础上增加了「自适应学习风扇曲线」「多套风扇方案」「THRM 外置散热器双向联动」「电池充电阈值」等能力，
+并重做了风扇曲线编辑器。
 
 - 上游项目：https://github.com/GaoXanSheng/JiaolongControl
 - 本分支：`windows/X86-64`
-- 当前版本：`10.21.16.17`（前三段 = 上游最新发布，第四段 = 本 fork 修订号）；以后发版以 `JiaoLongControl.csproj` 为准
+- 当前版本：见 [Releases](../../releases)；版本号唯一来源是 `JiaoLongControl/JiaoLongControl.csproj` 的 `AppVersion`
 - 许可证：与原版一致，MIT（见 [LICENSE.md](LICENSE.md)）
 
 > 除本文件列出的改动外，其余功能均来自上游。硬件控制风险高，本分支不提供任何担保，
@@ -103,7 +104,9 @@
 
 ## 三、改动文件清单
 
-新增（4 个）：
+仅列核心文件，完整变更以 git 历史为准。
+
+新增（主要）：
 
 | 文件 | 作用 |
 |---|---|
@@ -111,8 +114,15 @@
 | `Server/Core/Utils/AdaptiveFanStore.cs` | 学习数据落盘 / 读取 / 清除 |
 | `Server/Core/Services/ThrmIpcClient.cs` | THRM 命名管道客户端（短连接、requestId 匹配、跳过事件帧） |
 | `Server/Core/Controllers/ThrmLinkController.cs` | THRM 双向同步控制器 |
+| `Server/Core/Services/CpuTopologyService.cs` | Windows Die / L3 拓扑探测（CPU 页按 CCD 分区） |
+| `Server/Core/Controllers/StatusController.cs` | 控制状态总览（控制权、温度/转速、充电阈值、开机时长） |
+| `Server/Core/Controllers/MaintenanceController.cs` | CSV 导出、备份/恢复、一键诊断 |
+| `Server/Core/Controllers/BatteryController.cs` | 电池充电阈值与 EC 状态读取（独立「电池」页） |
+| `Server/Core/Services/EcKbcChannel.cs` | KBC `0x92/0x93` 事务通道、地址/写入白名单与通道锁定 |
+| `Client/src/pages/Battery.vue` | 「电池」页（阈值设置、写入与风险控制） |
+| `Client/src/components/common/ControlStatus.vue` | 主页控制状态总览条 |
 
-修改（8 个）：
+修改（主要）：
 
 | 文件 | 改动 |
 |---|---|
@@ -125,7 +135,7 @@
 | `Client/src/composables/useFanCurveEditor.ts` | 方案管理、学习状态轮询、THRM 轮询、悬停读数、坐标轴扩展 |
 | `Client/src/pages/FanCurveEditor.vue` | 预设方案栏、自适应面板、双曲线与悬停卡片、THRM 联动卡片 |
 
-另外本分支把 `AppVersion` 改为 `10.22.0`，并把自动更新检查的仓库地址指向本 fork
+另外本分支改用四段版本号（`10.21.16.<本分支修订号>`，当前为 `10.21.16.36`），并把自动更新检查的仓库地址指向本 fork
 （否则上游发版会提示升级并装上原版，把这里的功能全部覆盖掉）。
 
 ## 四、已知限制
@@ -133,7 +143,7 @@
 1. **同一温度在不同负载下真实需要的转速不同**，而分箱只保存一个需求值。游戏 / 办公来回切换时学习值会漂移，这是该方法的固有限制，点「重置学习」即可。
 2. **学习前 10~20 分钟看不到变化属正常**：需要 30 秒连续稳态，且每个分箱至少 2 个样本才会输出修正。
 3. THRM 只有一条曲线，**只同步 CPU 曲线**；超过 5000 RPM 的点会被夹到 5000，不会反向拉高本机值。GPU 曲线留在本地。
-4. **未在大量机型上验证**：主要在蛟龙 16 PRO（7945HX + RTX 4060）上开发，其他机型不保证。
+4. **未在大量机型上验证**：本分支主要在蛟龙 16 PRO（R9 7845HX + RTX 4070 Laptop）上实测；上游原版在 7945HX + RTX 4060 上开发，本分支未在该组合复测，其他机型不保证。
 5. 在「风扇控制」页点「应用设定」会停掉自动温控（锁定固定转速），学习同步暂停，需回曲线编辑器重新打开「曲线接管」。
 
 ## 五、使用步骤

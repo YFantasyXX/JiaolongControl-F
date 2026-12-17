@@ -2,7 +2,7 @@
 
 > **注意：这是个人自用 Fork**
 >
-> 本分支在上游基础上增加了「自适应学习风扇曲线」「多套风扇方案」与「THRM 外置散热器双向联动」，
+> 本分支在上游基础上增加了「自适应学习风扇曲线」「多套风扇方案」「THRM 外置散热器双向联动」与「电池充电阈值」，
 > 并重做了风扇曲线编辑器。完整改动清单、参数说明与已知限制见 **[FORK-NOTES.md](FORK-NOTES.md)**。
 >
 > 上游项目（原版）：https://github.com/GaoXanSheng/JiaolongControl · 作者：[GaoXanSheng](https://github.com/GaoXanSheng)
@@ -15,13 +15,13 @@
 <p align="center">
   <strong>蛟龙 16 PRO 笔记本控制中心</strong><br>
   <em>上游：基于 7945HX + RTX 4060 版本开发，理论兼容其他 16 PRO [2023] 版本</em><br>
-  <em>本 Fork：<strong>7845HX + RTX 4070 Laptop</strong> 实机验证（同为蛟龙 16 PRO [2023] 平台）</em>
+  <em>本 Fork：<strong>Ryzen 9 7845HX + RTX 4070 Laptop</strong> 实机验证（同为蛟龙 16 PRO [2023] 平台）</em>
 </p>
 
 > **机型说明（与原作者的区分）**
 >
 > 上面第一行是**原作者 GaoXanSheng** 的开发机型（7945HX + RTX 4060）。
-> 本分支的维护者机器是 **R7 7845HX + RTX 4070 Laptop**，因此本分支的适配与验证都基于这套配置：
+> 本分支的维护者机器是 **R9 7845HX + RTX 4070 Laptop**，因此本分支的适配与验证都基于这套配置：
 >
 > - 显卡频率滑块上限取自 NVML 驱动上限（4070 Laptop 为 3105MHz），不再被标称睿频 1980MHz 卡住
 > - 风扇曲线、自适应学习参数在 7845HX + 4070 上实测收敛

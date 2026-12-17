@@ -15,7 +15,7 @@ internal static class SmuFamilyTestCases
         ("AMD Ryzen 9 7940HX with Radeon Graphics", null, null, RyzenSmuFamily.AM5_V1, "品牌串回退 (数字HX 规则)"),
         ("AMD Ryzen 9 7945HX with Radeon Graphics", 25, 99, RyzenSmuFamily.AM5_V1, "回归: 不变"),
         ("AMD Ryzen 9 7945HX with Radeon Graphics", null, null, RyzenSmuFamily.AM5_V1, "回归: 不变"),
-        ("AMD Ryzen 7 7845HX with Radeon Graphics", null, null, RyzenSmuFamily.AM5_V1, "回归: 不变"),
+        ("AMD Ryzen 9 7845HX with Radeon Graphics", null, null, RyzenSmuFamily.AM5_V1, "回归: 不变"),
         ("AMD Ryzen 7 7745HX with Radeon Graphics", null, null, RyzenSmuFamily.AM5_V1, "回归: 不变"),
         ("AMD Ryzen 9 8940HX with Radeon Graphics", 25, 99, RyzenSmuFamily.AM5_V1, "Dragon Range Refresh"),
         ("AMD Ryzen 9 8945HX with Radeon Graphics", null, null, RyzenSmuFamily.AM5_V1, "回归: 原靠默认兜底碰巧正确"),

@@ -1,7 +1,7 @@
 ; JiaoLongControl 安装程序脚本 (Inno Setup 6)
 ;
 ; 用法 (由 tools/pack-release.ps1 调用):
-;   ISCC.exe /DAppVersion=10.22.0 installer.iss
+;   ISCC.exe /DAppVersion=<版本号> installer.iss
 ;
 ; 注意:
 ;   1. [Files] 里的 Excludes 排除了 config\ —— 升级安装时不会覆盖用户的
