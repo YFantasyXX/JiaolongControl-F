@@ -103,7 +103,14 @@ onMounted(() => {
                 class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-ink/[0.06] bg-ink/[0.02] hover:border-ink/[0.14] cursor-pointer transition-colors"
               >
                 <span class="flex items-center gap-2.5 min-w-0">
-                  <img :src="item.icon" class="w-4 h-4 opacity-70 shrink-0" alt="" />
+                  <!-- 统一用 alpha 遮罩 + currentColor 上色: 原图颜色不一致, 直接 img 会有的暗有的亮 -->
+                  <span
+                    class="icon-mask icon-silhouette w-4 h-4 opacity-70 shrink-0"
+                    :style="{
+                      WebkitMaskImage: `url(${item.icon})`,
+                      maskImage: `url(${item.icon})`,
+                    }"
+                  ></span>
                   <span class="text-xs font-medium text-ink/90 truncate">{{ item.title }}</span>
                 </span>
                 <a-switch

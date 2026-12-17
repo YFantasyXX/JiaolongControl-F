@@ -114,6 +114,9 @@ onUnmounted(() => {
             {{ status.ThrmConnected ? '已连接' : '未连接' }}
           </b>
         </span>
+        <span v-if="status.ChargeThresholdEnabled">
+          充电 <b class="text-emerald-400 font-mono">{{ status.ChargeLow }}%~{{ status.ChargeHigh }}%</b>
+        </span>
       </div>
 
       <div class="ml-auto flex items-center gap-2 shrink-0">

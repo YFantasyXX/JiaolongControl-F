@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -272,6 +272,31 @@ public class MaintenanceController
         Add("THRM Core", thrmPresent, thrmPresent
             ? "已检测到 THRM 管道（联动可用）"
             : "未检测到 THRM Core（不影响本机风扇控制）");
+
+        try
+        {
+            if (EcKbcChannel.IsPoisoned)
+                Add("EC KBC 通道 (电池)", false, "已锁定：" + EcKbcChannel.PoisonReason + "（可在「电池」页点击「重置通道」）");
+            else if (!driverReady)
+                Add("EC KBC 通道 (电池)", false, "EC 驱动未初始化");
+            else
+            {
+                // 诊断只探测, 不因探测失败锁定通道 (poisonOnFail:false)
+                byte soc = 0;
+                byte mode = 0;
+                string socErr = "";
+                string modeErr = "";
+                bool okSoc = EcKbcChannel.Read(0x847C, out soc, out socErr, poisonOnFail: false);
+                bool okMode = okSoc && EcKbcChannel.Read(0x83C0, out mode, out modeErr, poisonOnFail: false);
+                Add("EC KBC 通道 (电池)", okMode, okMode
+                    ? $"0x92 事务可读 (电量 {soc}%, 模式 0x{mode:X2})"
+                    : $"KBC 0x92 读取失败（本机固件可能不支持该通道；电池功能不可用）{(okSoc ? modeErr : socErr)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Add("EC KBC 通道 (电池)", false, ex.Message);
+        }
 
         bool pawnIo = false;
         try

@@ -4,13 +4,7 @@ import EditableValue from '@/components/common/EditableValue.vue'
 
 import {computed, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
 import {Message} from '@arco-design/web-vue'
-import {
-  type CommandResult,
-  CPU,
-  type EcPowerLimits,
-  RyzenSmu,
-  type SmuTelemetry,
-} from '@/utils/bridge'
+import {type CommandResult, CPU, RyzenSmu, type SmuTelemetry} from '@/utils/bridge'
 import {useConfigStore} from '@/stores/config'
 import type {SmuSectionType} from '@/types/config'
 import {POLL_INTERVAL_SMU} from '@/constants'
@@ -263,24 +257,6 @@ const applyPerCoreCurve = (index: number) => {
   applySetting('SetCurveOptimizerPerCore', index, value)
 }
 
-// ====== 原厂 EC 功耗墙 (EC RAM 0x783..0x786, 只读) ======
-const ecLimits = ref<EcPowerLimits | null>(null)
-const ecLimitsError = ref('')
-
-async function fetchEcLimits() {
-  try {
-    const res = await CPU.GetEcPowerLimits()
-    if (res.Success && res.Data) {
-      ecLimits.value = res.Data
-      ecLimitsError.value = ''
-    } else {
-      ecLimitsError.value = res.Message || '读取失败'
-    }
-  } catch {
-    ecLimitsError.value = '读取失败'
-  }
-}
-
 // ====== Real-time SMU Telemetry ======
 const telemetry = ref<SmuTelemetry>({ Ppt: 0, Temp: 0, FreqMhz: 0, Usage: 0 })
 const pptSeries = useRingBuffer(24)
@@ -335,12 +311,7 @@ onMounted(async () => {
   }
 
   fetchTelemetry()
-  fetchEcLimits()
-  pollingTimer = setInterval(() => {
-    fetchTelemetry()
-    // EC 功耗墙随性能模式 (Fn+Q) / 控制台切换变化, 与遥测同频刷新
-    void fetchEcLimits()
-  }, POLL_INTERVAL_SMU)
+  pollingTimer = setInterval(fetchTelemetry, POLL_INTERVAL_SMU)
 })
 
 onUnmounted(() => {
@@ -374,28 +345,6 @@ onUnmounted(() => {
               >
                 {{ group.title }}
               </h3>
-
-              <!-- 原厂 EC 功耗墙 (只读遥测): EC 0x783..0x786 = PL1/PL2/PL4/TCC -->
-              <div
-                v-if="group.title.includes('Power Limits')"
-                class="mb-5 -mt-1 rounded-lg border border-ink/10 bg-ink/[0.03] px-3 py-2 text-[11px] leading-relaxed"
-                title="EC 固件里的功耗墙/温度墙 (EC RAM 0x783~0x786), 只读; 与下方 SMU 限值是两条独立路径, 互不覆盖"
-              >
-                <div class="flex items-center gap-1.5 text-gray-500 mb-1">
-                  <span class="w-1 h-1 rounded-full bg-amber-400"></span>
-                  <span class="font-semibold text-gray-400">原厂 EC 功耗墙（只读）</span>
-                  <span class="text-[10px] text-gray-600">SPL / SPPT / FPPT / Tj Max</span>
-                </div>
-                <div v-if="ecLimits" class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono">
-                  <span class="text-gray-500">SPL <b class="text-ink">{{ ecLimits.Pl1 }}</b> W</span>
-                  <span class="text-gray-500">SPPT <b class="text-ink">{{ ecLimits.Pl2 }}</b> W</span>
-                  <span class="text-gray-500">FPPT <b class="text-ink">{{ ecLimits.Pl4 }}</b> W</span>
-                  <span class="text-gray-500">Tj Max <b class="text-ink">{{ ecLimits.Tcc }}</b> °C</span>
-                </div>
-                <div v-else class="text-gray-600">
-                  {{ ecLimitsError || '读取中…' }}
-                </div>
-              </div>
 
               <div class="space-y-5">
                 <div v-for="item in group.items" :key="item.key" class="space-y-1.5">

@@ -52,6 +52,7 @@ namespace JiaoLongControl.Server.Interop
         public UpdateController Update { get; } = new();
         public StatusController Status { get; } = new();
         public MaintenanceController Maintenance { get; } = new();
+        public BatteryController Battery { get; } = new();
 
         public void Dispose()
         {

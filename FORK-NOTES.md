@@ -92,6 +92,15 @@
 - 自适应面板：学习倾向下拉（偏散热 / 均衡 / 偏静音）+ 目标温度滑块 + 学习偏移 chips + 最大修正量 / 硬保护温度
 - 文案修正：原「智能变频」开关改称「曲线接管」（它实际控制的是是否由本程序接替原厂 EC 温控），相关状态与提示一并调整
 
+### 5. 电池充电阈值（独立「电池」页）
+
+- 侧边栏新增「电池」页：读取并展示电量、电源/充放电状态、EC 模式与固件版本，并设置充电上下限（如 60% ~ 80%）
+- 写入默认关闭：需先打开「允许写入 EC」（二次确认）才能启用/修改阈值；另有「允许高电量初始化放电」独立开关
+- 风险控制：参数校验 `0 < 下限 < 上限 ≤ 100`、启用前检查接通电源/电量、提交前后回读校验（mailbox 结果 `0x55` / 模式 / 阈值）；写事务失败或校验不一致立即锁定通道并停止一切 EC 访问，只能人工「重置通道」，不自动重试
+- 读取失败（偶发端口超时/EC 忙）不再锁定通道，下一轮轮询自动恢复；端口等待超时放宽到 600ms
+- 电量显示优先采用 Windows 系统电量（与任务栏一致），EC `0x847C` 原始读数不一致时以小字标注；主页控制状态条在散热器后显示「充电 60%~80%」
+- 协议与安全流程参考 [Zcodeoooo/JiaoLong16Pro-Battery-threshold](https://github.com/Zcodeoooo/JiaoLong16Pro-Battery-threshold)（宝龙达 BM5235 / MRID6 EC mailbox，KBC `0x92/0x93` 事务）；原厂 EC 功耗墙读取因本机读不到有效值已移除
+
 ## 三、改动文件清单
 
 新增（4 个）：
@@ -236,5 +245,8 @@ powershell -ExecutionPolicy Bypass -File tools\sync-upstream.ps1 -Merge -AlignVe
 
 - 上游作者 [GaoXanSheng](https://github.com/GaoXanSheng) 提供了完整的项目骨架、EC 访问层与前端界面
 - [THRM](https://github.com/TIANLI0/THRM)（作者 TIANLI0）提供了本地 IPC 接口
+- [Zcodeoooo/JiaoLong16Pro-Battery-threshold](https://github.com/Zcodeoooo/JiaoLong16Pro-Battery-threshold)
+  提供了宝龙达 BM5235 / MRID6 EC mailbox 电池充电阈值协议（0x92/0x93 KBC 事务、0x8150~0x8154 mailbox、
+  安全流程与只读寄存器清单）；本项目的电池充电阈值功能（独立「电池」页）基于其分析重新实现
 
 本项目遵循 MIT 许可证，版权声明与许可声明原样保留。

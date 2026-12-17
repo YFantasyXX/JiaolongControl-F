@@ -676,7 +676,7 @@
           </button>
         </div>
 
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-2" v-if="thrmState">
+        <div v-if="thrmState" class="grid grid-cols-2 md:grid-cols-4 gap-2">
           <div class="thrm-stat">
             <span class="thrm-stat-label">散热器</span>
             <span class="thrm-stat-value">{{ thrmState.DeviceName || '—' }}</span>
@@ -931,7 +931,6 @@ const {
   spikeFilter,
   smoothLevel,
   learnedOffsets,
-  learnedBins,
   learnedHasDeviation,
   currentTemp,
   currentTempX,
@@ -940,8 +939,6 @@ const {
   thrmForm,
   thrmEnabled,
   thrmDevicePresent,
-  thrmDetecting,
-  detectThrmDevice,
   updateThrmConfig,
   handleThrmAction,
 } = useFanCurveEditor()

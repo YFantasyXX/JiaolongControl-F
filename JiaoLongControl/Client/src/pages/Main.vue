@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref, watch} from 'vue'
+import {computed, onUnmounted, ref, watch} from 'vue'
 import RightSide from '@/components/layout/RightSide.vue'
 import TitleBar from '@/components/layout/TitleBar.vue'
 import useStore, {HomeCardType} from '@/stores'
@@ -14,13 +14,41 @@ try {
   /* localStorage 不可用时保持展开 */
 }
 
+/**
+ * 文字标签是否显示: 与 collapsed 分开, 展开时等侧栏宽度动画 (0.22s) 基本完成再显示文字。
+ * 若跟着 !collapsed 立即渲染, 76px 的窄侧栏放不下「系统设置」/「收起侧边栏」,
+ * 文字会先逐字换行竖起来再横向恢复。
+ */
+const showLabels = ref(!collapsed.value)
+let labelTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearLabelTimer() {
+  if (labelTimer !== null) {
+    clearTimeout(labelTimer)
+    labelTimer = null
+  }
+}
+
 watch(collapsed, (v) => {
   try {
     localStorage.setItem(SIDEBAR_KEY, v ? '1' : '0')
   } catch {
     /* 忽略持久化失败 */
   }
+  clearLabelTimer()
+  if (v) {
+    // 收起: 立即隐藏文字, 避免在收窄动画里换行
+    showLabels.value = false
+  } else {
+    // 展开: 等宽度到位后再显示
+    labelTimer = setTimeout(() => {
+      showLabels.value = true
+      labelTimer = null
+    }, 200)
+  }
 })
+
+onUnmounted(clearLabelTimer)
 
 function onClickMenuItem(key: number) {
   store.setPage(key)
@@ -57,8 +85,9 @@ const mainNavItems = computed(() => {
               :key="item.num"
               :title="collapsed ? item.title : undefined"
               :class="[
-                'group w-full flex items-center rounded-[5px] transition duration-300',
-                collapsed ? 'justify-center px-0 py-3' : 'gap-4 px-5 py-3.5',
+                // 收起态不能切 justify-center: 宽度还在 240 时图标会先居中再跟着收窄滑回左侧,
+                // 统一固定 px-5 后, 76px 宽的收起态里 20px 图标 + 左右 20px 恰好仍然居中
+                'group w-full flex items-center gap-4 px-5 py-3.5 rounded-[5px] transition duration-300',
                 store.SwitchPages === item.num
                   ? 'nav-item-active'
                   : 'hover:bg-ink/[0.03] text-gray-400 hover:text-gray-1000',
@@ -89,7 +118,7 @@ const mainNavItems = computed(() => {
                   :style="{ WebkitMaskImage: `url(${item.icon})`, maskImage: `url(${item.icon})` }"
                 ></span>
               </div>
-              <span v-if="!collapsed" class="font-medium text-[13px] tracking-wide truncate">
+              <span v-if="showLabels" class="font-medium text-[13px] tracking-wide truncate">
                 {{ item.title }}
               </span>
             </button>
@@ -100,8 +129,8 @@ const mainNavItems = computed(() => {
             <button
               :title="collapsed ? '系统设置' : undefined"
               :class="[
-                'settings-entry w-full flex items-center rounded-lg transition duration-200 py-3',
-                collapsed ? 'justify-center px-0' : 'justify-between px-4',
+                // 同主导航: 固定 px-4, 避免收起动画开始瞬间图标跳去居中再滑回来
+                'settings-entry w-full flex items-center justify-between rounded-lg transition duration-200 py-3 px-4',
                 store.SwitchPages === settingsNum ? 'active' : '',
               ]"
               @click="onClickMenuItem(settingsNum)"
@@ -124,9 +153,13 @@ const mainNavItems = computed(() => {
                     ]"
                   />
                 </div>
-                <span v-if="!collapsed" class="font-medium text-[13px] tracking-wide">系统设置</span>
+                <span
+                  v-if="showLabels"
+                  class="font-medium text-[13px] tracking-wide whitespace-nowrap"
+                  >系统设置</span
+                >
               </div>
-              <icon-right v-if="!collapsed" class="settings-entry-arrow" />
+              <icon-right v-if="showLabels" class="settings-entry-arrow shrink-0" />
             </button>
 
             <!-- 收起 / 展开 -->
@@ -136,7 +169,9 @@ const mainNavItems = computed(() => {
               @click="collapsed = !collapsed"
             >
               <icon-right class="collapse-icon" :class="{ flipped: collapsed }" />
-              <span v-if="!collapsed" class="text-[12px] font-medium">收起侧边栏</span>
+              <span v-if="showLabels" class="text-[12px] font-medium whitespace-nowrap"
+                >收起侧边栏</span
+              >
             </button>
           </div>
         </div>

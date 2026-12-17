@@ -159,7 +159,8 @@ async function runAndSave(
       Message.error(saveRes?.Message || saveFailMsg)
       return
     }
-    okLevel === 'info' ? Message.info(okMessage || fallbackOkMsg) : Message.success(okMessage || fallbackOkMsg)
+    if (okLevel === 'info') Message.info(okMessage || fallbackOkMsg)
+    else Message.success(okMessage || fallbackOkMsg)
     await afterSave?.()
   } catch {
     Message.error(errMsg)

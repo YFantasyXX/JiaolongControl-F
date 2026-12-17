@@ -19,6 +19,8 @@ import RyzenSmu_Page from '@/pages/RyzenSmu.vue'
 import FanCurveEditor from '@/pages/FanCurveEditor.vue'
 import Osd_Page from '@/pages/Osd.vue'
 import General_Page from '@/pages/General.vue'
+import Battery_Page from '@/pages/Battery.vue'
+import BatteryIcon from '@/assets/icon/Battery.png'
 
 const PAGE_STORAGE_KEY = 'jl-ui-page'
 const HIDDEN_NAV_KEY = 'jl-hidden-nav'
@@ -88,6 +90,7 @@ export const HomeCardType = [
   { title: 'Ryzen SMU', icon: AMD, page: RyzenSmu_Page },
   { title: '风扇曲线', icon: FanCurve, page: FanCurveEditor },
   { title: '风扇', icon: Fan, page: Fan_Page },
+  { title: '电池', icon: BatteryIcon, page: Battery_Page },
   { title: '键盘', icon: Keyboard, page: Keyboard_Page },
   { title: 'OSD', icon: OSD, page: Osd_Page },
   { title: '常规设置', icon: Settings2, page: General_Page },

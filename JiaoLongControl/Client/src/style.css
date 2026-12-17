@@ -130,6 +130,14 @@ html[data-theme='dark'] .arco-slider-track {
   color: var(--color-text-main) !important;
   font-size: 13px !important;
 }
+/* 弹窗正文: Arco 默认用 --color-text-1 (深色字) + 14px, 深色面板上几乎不可见 */
+.arco-modal-body {
+  color: color-mix(in srgb, var(--color-text-main) 80%, transparent) !important;
+}
+.arco-modal-simple .arco-modal-body {
+  font-size: 12.5px !important;
+  line-height: 1.75 !important;
+}
 .arco-modal-close-btn {
   color: var(--color-text-muted) !important;
 }
@@ -320,4 +328,25 @@ html:not([data-theme='light']) .arco-select-group-title {
 }
 html:not([data-theme='light']) .arco-empty .arco-empty-description {
   color: var(--color-text-muted) !important;
+}
+
+/* ===== 深色主题下全局消息/通知与弹窗同底色同文字色, 避免白块突兀 ===== */
+html:not([data-theme='light']) .arco-message,
+html:not([data-theme='light']) .arco-notification,
+html:not([data-theme='light']) .arco-message-info,
+html:not([data-theme='light']) .arco-message-success,
+html:not([data-theme='light']) .arco-message-warning,
+html:not([data-theme='light']) .arco-message-error,
+html:not([data-theme='light']) .arco-message-loading {
+  background-color: var(--color-panel-bg) !important;
+  border: 1px solid var(--color-line) !important;
+  box-shadow: 0 12px 36px var(--color-shadow-pop) !important;
+}
+html:not([data-theme='light']) .arco-message-content,
+html:not([data-theme='light']) .arco-notification-title,
+html:not([data-theme='light']) .arco-notification-content {
+  color: var(--color-text-main) !important;
+}
+html:not([data-theme='light']) .arco-notification {
+  color: var(--color-text-main) !important;
 }

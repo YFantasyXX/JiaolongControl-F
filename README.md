@@ -8,6 +8,8 @@
 > 上游项目（原版）：https://github.com/GaoXanSheng/JiaolongControl · 作者：[GaoXanSheng](https://github.com/GaoXanSheng)
 >
 > 除 FORK-NOTES 列出的部分外，其余功能与文档均来自上游；硬件控制风险自负，请勿就本分支的问题打扰原作者。
+>
+> 电池充电阈值（宝龙达 EC mailbox）的协议参考：[Zcodeoooo/JiaoLong16Pro-Battery-threshold](https://github.com/Zcodeoooo/JiaoLong16Pro-Battery-threshold)
 
 
 <p align="center">
@@ -96,6 +98,14 @@ dotnet publish JiaoLongControl/JiaoLongControl.csproj -c Release
   所以自用版本能被正确识别为"比上游新"。
 - 上游更新时用 `tools\sync-upstream.ps1 -Merge -AlignVersion` 一键拉取、合并并自动对齐版本号，
   详见 [FORK-NOTES.md](FORK-NOTES.md) 第七节。
+
+---
+
+## 致谢
+
+- [GaoXanSheng/JiaolongControl](https://github.com/GaoXanSheng/JiaolongControl) — 上游项目与 EC 访问层
+- [TIANLI0/THRM](https://github.com/TIANLI0/THRM) — THRM 本地 IPC 接口
+- [Zcodeoooo/JiaoLong16Pro-Battery-threshold](https://github.com/Zcodeoooo/JiaoLong16Pro-Battery-threshold) — 电池充电阈值 / 宝龙达 BM5235·MRID6 EC mailbox 协议与安全约束参考
 
 ---
 

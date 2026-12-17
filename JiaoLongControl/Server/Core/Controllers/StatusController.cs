@@ -69,6 +69,18 @@ public class StatusController
             }
             catch (Exception ex) { Logger.Warn($"状态读取 THRM 失败: {ex.Message}"); }
 
+            // 电池充电阈值: 轻量缓存读取, 不干扰电池页轮询
+            bool chargeEnabled = false;
+            int chargeLow = 0, chargeHigh = 0;
+            try
+            {
+                var charge = b.Battery.GetChargeSummaryCached();
+                chargeEnabled = charge.Enabled;
+                chargeLow = charge.Low;
+                chargeHigh = charge.High;
+            }
+            catch (Exception ex) { Logger.Warn($"状态读取充电阈值失败: {ex.Message}"); }
+
             var adaptive = cfg.Adaptive;
             string lastError = auto.LastError;
             if (string.IsNullOrEmpty(lastError) && !b.Fan.IsInitialized)
@@ -103,6 +115,9 @@ public class StatusController
                 ThrmConnected = thrmConnected,
                 ThrmRunning = thrmRunning,
                 ThrmName = thrmName,
+                ChargeThresholdEnabled = chargeEnabled,
+                ChargeLow = chargeLow,
+                ChargeHigh = chargeHigh,
                 LastError = lastError,
                 LastErrorUtc = auto.LastErrorUtc,
                 LastUpdateUtc = auto.LastTickUnix > 0

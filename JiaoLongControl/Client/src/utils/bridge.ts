@@ -164,18 +164,6 @@ export interface CpuTopologyInfo {
   Groups: CpuCoreGroupInfo[]
 }
 
-/** 原厂 EC 功耗墙 (EC RAM 0x783..0x786; 只读) */
-export interface EcPowerLimits {
-  /** PL1 / SPL 长时功耗 (W) */
-  Pl1: number
-  /** PL2 / SPPT 短时功耗 (W) */
-  Pl2: number
-  /** PL4 / FPPT 峰值功耗 (W) */
-  Pl4: number
-  /** TCC / Tj Max 温度墙 (℃) */
-  Tcc: number
-}
-
 /** THRM 设备探测结果 */
 export interface ThrmDeviceInfo {
   /** 本机是否存在 THRM Core (管道可用) */
@@ -223,7 +211,6 @@ export interface BridgeApi {
     GetCpuPower(): HostBridgePromise<number>
     SetCPUTempWall(tw: number): HostBridgePromise<void>
     GetCoreTopology(): HostBridgePromise<CpuTopologyInfo>
-    GetEcPowerLimits(): HostBridgePromise<EcPowerLimits>
   }
   Fan: {
     GetFanSpeed(): HostBridgePromise<FanSpeedInfo>
@@ -333,6 +320,12 @@ export interface BridgeApi {
     ListBackups(): HostBridgePromise<BackupListItem[]>
     RestoreBackup(name: string): HostBridgePromise<{ Name: string; Files: number }>
     RunDiagnostics(): HostBridgePromise<DiagnosticsResult>
+  }
+  Battery: {
+    GetStatus(): HostBridgePromise<import('@/types/config').BatteryStatusType>
+    Enable(low: number, high: number, allowInitialDischarge: boolean): HostBridgePromise<import('@/types/config').BatteryStatusType>
+    Disable(): HostBridgePromise<import('@/types/config').BatteryStatusType>
+    ResetChannel(): HostBridgePromise<void>
   }
   RyzenSmu: {
     SetStapmLimit(watts: number): HostBridgePromise<void>
@@ -481,8 +474,6 @@ export const CPU = {
   GetCpuPower: () => cached(CACHE_TTL_MS, 'CPU.GetCpuPower', () => call(raw.CPU.GetCpuPower())),
   GetCoreTopology: () =>
     cached(STATIC_TTL_MS, 'CPU.GetCoreTopology', () => call(raw.CPU.GetCoreTopology())),
-  GetEcPowerLimits: () =>
-    cached(CACHE_TTL_MS, 'CPU.GetEcPowerLimits', () => call(raw.CPU.GetEcPowerLimits())),
 }
 
 export const Fan = {
@@ -557,9 +548,11 @@ export const KeyboardGradient = {
 
 type NvidiaGpuRaw = BridgeApi['NvidiaGpu']
 
-/** NvidiaGpu 的只读方法名: 签名为 (gpuIndex?: number) => HostBridgePromise<any> */
+/** NvidiaGpu 的只读方法名: 签名为 (gpuIndex?: number) => HostBridgePromise<unknown> */
 type NvidiaGpuGetterName = {
-  [K in keyof NvidiaGpuRaw]: NvidiaGpuRaw[K] extends (gpuIndex?: number) => HostBridgePromise<any>
+  [K in keyof NvidiaGpuRaw]: NvidiaGpuRaw[K] extends (
+    gpuIndex?: number,
+  ) => HostBridgePromise<unknown>
     ? K
     : never
 }[keyof NvidiaGpuRaw]
@@ -624,6 +617,14 @@ export const Maintenance = {
   ListBackups: () => call(raw.Maintenance.ListBackups()),
   RestoreBackup: (name = '') => call(raw.Maintenance.RestoreBackup(name)),
   RunDiagnostics: () => call(raw.Maintenance.RunDiagnostics()),
+}
+
+export const Battery = {
+  GetStatus: () => call(raw.Battery.GetStatus()),
+  Enable: (low: number, high: number, allowInitialDischarge: boolean) =>
+    call(raw.Battery.Enable(low, high, allowInitialDischarge)),
+  Disable: () => call(raw.Battery.Disable()),
+  ResetChannel: () => call(raw.Battery.ResetChannel()),
 }
 
 export const RyzenSmu = {

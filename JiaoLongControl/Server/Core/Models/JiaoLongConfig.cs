@@ -9,6 +9,7 @@ public class JiaoLongConfig
     public CpuSection Cpu { get; set; } = new();
     public GpuSection Gpu { get; set; } = new();
     public FanSection Fan { get; set; } = new();
+    public BatterySection Battery { get; set; } = new();
     public SmuSection Smu { get; set; } = new();
     public OsdSection Osd { get; set; } = new();
 }
@@ -213,6 +214,24 @@ public class FanSection
             return profile;
         }
     }
+}
+
+/// <summary>电池充电阈值 (宝龙达 BM5235 EC mailbox)。写入默认关闭, 需用户显式允许。</summary>
+public class BatterySection
+{
+    [ConfigComment("允许写入 EC 启用/修改充电阈值 (默认关闭; 关闭时只读)")]
+    public bool AllowWrite { get; set; }
+
+    [ConfigComment("上次启用的充电下限 (%)")]
+    [ConfigRange(1, 99)]
+    public int Low { get; set; } = 60;
+
+    [ConfigComment("上次启用的充电上限 (%)")]
+    [ConfigRange(2, 100)]
+    public int High { get; set; } = 80;
+
+    [ConfigComment("允许高电量 (≥ 上限) 时启用阈值: 固件初始化可能先停充甚至放电, 默认关闭")]
+    public bool AllowInitialDischarge { get; set; }
 }
 
 public class FanAutoSwitchSection

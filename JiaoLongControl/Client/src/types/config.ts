@@ -204,12 +204,21 @@ export interface OsdSectionType {
   Scale: number
 }
 
+/** 电池充电阈值配置 (Battery.AllowWrite 默认 false: 未允许时只能只读查看) */
+export interface BatterySectionType {
+  AllowWrite: boolean
+  Low: number
+  High: number
+  AllowInitialDischarge: boolean
+}
+
 export interface JiaoLongConfigType {
   Version: string
   App: AppSectionType
   Cpu: CpuSectionType
   Gpu: GpuSectionType
   Fan: FanSectionType
+  Battery: BatterySectionType
   Smu: SmuSectionType
   Osd: OsdSectionType
 }
@@ -232,6 +241,10 @@ export interface RuntimeStatusType {
   ThrmConnected: boolean
   ThrmRunning: boolean
   ThrmName: string
+  /** 电池充电阈值是否启用 (EC 原生阈值模式 0x48) */
+  ChargeThresholdEnabled: boolean
+  ChargeLow: number
+  ChargeHigh: number
   LastError: string
   LastErrorUtc: string
   LastUpdateUtc: string
@@ -271,3 +284,43 @@ export interface BackupItemType {
   SizeBytes: number
   Time: string
 }
+
+/** 电池充电阈值 + EC 状态 (Battery.GetStatus) */
+export interface BatteryStatusType {
+  /** 本次是否成功读到 EC 快照 */
+  Available: boolean
+  /** 通道是否已锁定 (上次通讯失败; 需人工重置) */
+  Poisoned: boolean
+  PoisonReason: string
+  Error: string
+  /** EC 0x847C 电量读数 */
+  Soc: number
+  /** Windows 系统电量 (0~100, 与任务栏一致; 未知为 -1) */
+  WindowsSoc: number
+  AcOnline: boolean
+  BatteryPresent: boolean
+  Charging: boolean
+  Discharging: boolean
+  /** EC 模式: 0=默认, 2=策略态, 0x48=固件原生阈值 */
+  Mode: number
+  State: number
+  NativeSubstate: number
+  NativeHigh: number
+  NativeLow: number
+  MailboxCommand: number
+  MailboxResult: number
+  MailboxHigh: number
+  MailboxLow: number
+  FirmwareVersion: string
+  /** 0x83C1 bit4 关机标志 (只读展示) */
+  ShutdownFlag: boolean
+  RequestedCurrentZero: boolean
+  Raw8394: number
+  Raw8395: number
+  AllowWrite: boolean
+  ConfigLow: number
+  ConfigHigh: number
+  AllowInitialDischarge: boolean
+  DriverReady: boolean
+}
+
