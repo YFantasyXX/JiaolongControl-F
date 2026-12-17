@@ -37,6 +37,18 @@ const ownerClass = computed(() => {
 
 const errorText = computed(() => status.value?.LastError || status.value?.FanLastError || '')
 
+/** 已开机时长 (用于状态胶囊; 开机时刻放在 title) */
+const uptimeText = computed(() => {
+  const total = Math.max(0, Math.floor(status.value?.UptimeSeconds ?? 0))
+  const d = Math.floor(total / 86400)
+  const h = Math.floor((total % 86400) / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  if (d > 0) return `${d}天${h}小时`
+  if (h > 0) return `${h}小时${m}分`
+  if (m > 0) return `${m}分钟`
+  return '不到1分钟'
+})
+
 async function poll() {
   if (!alive) return
   if (!document.hidden) {
@@ -112,10 +124,14 @@ onUnmounted(() => {
         >
           ⚠ {{ errorText }}
         </span>
-        <span v-else class="flex items-center gap-1.5 text-gray-500">
+        <span
+          v-else
+          class="flex items-center gap-1.5 text-gray-500"
+          :title="status.BootTime ? `开机时间：${status.BootTime}` : ''"
+        >
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
           运行正常
-          <template v-if="status.LastUpdateUtc">· {{ status.LastUpdateUtc.slice(11) }}</template>
+          <template v-if="status.UptimeSeconds > 0">· 已开机 {{ uptimeText }}</template>
         </span>
       </div>
     </template>

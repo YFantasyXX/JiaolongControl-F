@@ -82,6 +82,10 @@ public class StatusController
             }
             catch { /* ignore */ }
 
+            // 系统开机时间: TickCount64 是自开机以来的毫秒数 (不受系统时间跳变影响)
+            long uptimeMs = Environment.TickCount64;
+            var bootTime = DateTime.Now.AddMilliseconds(-uptimeMs);
+
             return new CommandResult(true, "获取成功", new
             {
                 Version = version,
@@ -107,6 +111,8 @@ public class StatusController
                 SensorFailStreak = auto.SensorFailStreak,
                 WriteFailCount = auto.WriteFailCount,
                 FanLastError = b.Fan.LastError,
+                BootTime = bootTime.ToString("yyyy-MM-dd HH:mm:ss"),
+                UptimeSeconds = uptimeMs / 1000,
             });
         }
         catch (Exception ex)

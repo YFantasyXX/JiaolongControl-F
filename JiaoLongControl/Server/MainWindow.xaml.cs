@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Hardcodet.Wpf.TaskbarNotification;
+using JiaoLongControl.Server.Core.Models;
 using JiaoLongControl.Server.Core.Utils;
 using JiaoLongControl.Server.Interop;
 using Microsoft.Web.WebView2.Core;
@@ -43,6 +44,15 @@ namespace JiaoLongControl.Server
 
         private TaskbarIcon _taskbarIcon = null!;
         private string _webRoot = string.Empty;
+
+        // ===== 托盘菜单实时读数 (CPU/GPU 温度、功耗、风扇转速) =====
+        private static readonly string[] TrayReadoutPlaceholders =
+        {
+            "CPU 温度：--", "GPU 温度：--", "CPU 功耗：--", "GPU 功耗：--", "风扇转速：--",
+        };
+        private readonly MenuItem[] _trayReadoutItems = new MenuItem[5];
+        private string[] _trayReadoutCache = TrayReadoutPlaceholders;
+        private bool _trayRefreshing;
 
         private WebView2? _webView;
 
@@ -780,13 +790,118 @@ namespace JiaoLongControl.Server
             var exit = new MenuItem { Header = "退出" };
             exit.Click += (_, _) => ShutdownApp();
 
+            // 实时读数置顶: 只读禁用项 (点击不关闭菜单也不触发动作)
+            for (int i = 0; i < _trayReadoutItems.Length; i++)
+            {
+                int idx = i;
+                _trayReadoutItems[i] = new MenuItem
+                {
+                    Header = TrayReadoutPlaceholders[idx],
+                    IsEnabled = false,
+                    IsHitTestVisible = false,
+                };
+                menu.Items.Add(_trayReadoutItems[i]);
+            }
+            menu.Items.Add(new Separator());
+
             menu.Items.Add(show);
             menu.Items.Add(profileMenu);
             menu.Items.Add(new Separator());
             menu.Items.Add(openSource);
             menu.Items.Add(exit);
 
+            // 每次打开菜单刷新读数: 同步显示上次缓存, 后台读最新值回来再更新
+            menu.Opened += (_, _) => _ = RefreshTrayReadoutsAsync(menu);
+
             _taskbarIcon.ContextMenu = menu;
+        }
+
+        /// <summary>读取托盘菜单要显示的 5 项实时读数 (失败项保持 "--" 不抛异常)</summary>
+        private string[] ReadTrayReadouts()
+        {
+            var b = Bridge.Instance;
+            string cpuTemp = "--", gpuTemp = "--", cpuPower = "--", gpuPower = "--", fanRpm = "--";
+
+            try
+            {
+                var r = b.CPU.GetCPUThermometer();
+                if (r.Success && r.Data != null) cpuTemp = $"{Convert.ToInt32(r.Data)}°C";
+            }
+            catch (Exception ex) { Logger.Warn($"托盘读取 CPU 温度失败: {ex.Message}"); }
+
+            try
+            {
+                var r = b.NvidiaGpu.GetGpuTemperature();
+                if (r.Success && r.Data != null) gpuTemp = $"{Convert.ToInt32(r.Data)}°C";
+            }
+            catch (Exception ex) { Logger.Warn($"托盘读取 GPU 温度失败: {ex.Message}"); }
+
+            try
+            {
+                var r = b.CPU.GetCpuPower();
+                if (r.Success && r.Data != null) cpuPower = $"{Convert.ToDouble(r.Data):F1} W";
+            }
+            catch (Exception ex) { Logger.Warn($"托盘读取 CPU 功耗失败: {ex.Message}"); }
+
+            try
+            {
+                var r = b.NvidiaGpu.GetGpuPower();
+                if (r.Success && r.Data != null) gpuPower = $"{Convert.ToDouble(r.Data):F1} W";
+            }
+            catch (Exception ex) { Logger.Warn($"托盘读取 GPU 功耗失败: {ex.Message}"); }
+
+            try
+            {
+                var r = b.Fan.GetFanSpeed();
+                if (r.Success && r.Data is FanSpeedInfo info)
+                {
+                    int rpm = info.CPUFanSpeed;
+                    if (rpm < 0 || rpm > FanSpeedInfo.ValidMaxRpm) rpm = 0;
+                    fanRpm = $"{rpm} RPM";
+                }
+            }
+            catch (Exception ex) { Logger.Warn($"托盘读取风扇转速失败: {ex.Message}"); }
+
+            return new[]
+            {
+                $"CPU 温度：{cpuTemp}",
+                $"GPU 温度：{gpuTemp}",
+                $"CPU 功耗：{cpuPower}",
+                $"GPU 功耗：{gpuPower}",
+                $"风扇转速：{fanRpm}",
+            };
+        }
+
+        private void ApplyTrayReadouts(string[] values)
+        {
+            int n = Math.Min(_trayReadoutItems.Length, values.Length);
+            for (int i = 0; i < n; i++)
+            {
+                if (!Equals(_trayReadoutItems[i].Header, values[i]))
+                    _trayReadoutItems[i].Header = values[i];
+            }
+        }
+
+        private async Task RefreshTrayReadoutsAsync(ContextMenu menu)
+        {
+            if (_trayRefreshing) return;
+            _trayRefreshing = true;
+            try
+            {
+                // 先显示上次读数, 避免打开瞬间停在占位符
+                ApplyTrayReadouts(_trayReadoutCache);
+                var fresh = await Task.Run(ReadTrayReadouts);
+                _trayReadoutCache = fresh;
+                if (menu.IsOpen) ApplyTrayReadouts(fresh);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"刷新托盘读数失败: {ex.Message}");
+            }
+            finally
+            {
+                _trayRefreshing = false;
+            }
         }
 
         #endregion

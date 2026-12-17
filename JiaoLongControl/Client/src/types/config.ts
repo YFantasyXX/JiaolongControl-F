@@ -238,6 +238,10 @@ export interface RuntimeStatusType {
   SensorFailStreak: number
   WriteFailCount: number
   FanLastError: string
+  /** 系统开机时刻 (yyyy-MM-dd HH:mm:ss) */
+  BootTime: string
+  /** 已开机秒数 */
+  UptimeSeconds: number
 }
 
 /** 电源状态 (SystemInfo.GetPowerStatus) */
