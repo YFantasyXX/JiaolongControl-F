@@ -164,6 +164,18 @@ export interface CpuTopologyInfo {
   Groups: CpuCoreGroupInfo[]
 }
 
+/** 原厂 EC 功耗墙 (EC RAM 0x783..0x786; 只读) */
+export interface EcPowerLimits {
+  /** PL1 / SPL 长时功耗 (W) */
+  Pl1: number
+  /** PL2 / SPPT 短时功耗 (W) */
+  Pl2: number
+  /** PL4 / FPPT 峰值功耗 (W) */
+  Pl4: number
+  /** TCC / Tj Max 温度墙 (℃) */
+  Tcc: number
+}
+
 /** THRM 设备探测结果 */
 export interface ThrmDeviceInfo {
   /** 本机是否存在 THRM Core (管道可用) */
@@ -211,6 +223,7 @@ export interface BridgeApi {
     GetCpuPower(): HostBridgePromise<number>
     SetCPUTempWall(tw: number): HostBridgePromise<void>
     GetCoreTopology(): HostBridgePromise<CpuTopologyInfo>
+    GetEcPowerLimits(): HostBridgePromise<EcPowerLimits>
   }
   Fan: {
     GetFanSpeed(): HostBridgePromise<FanSpeedInfo>
@@ -468,6 +481,8 @@ export const CPU = {
   GetCpuPower: () => cached(CACHE_TTL_MS, 'CPU.GetCpuPower', () => call(raw.CPU.GetCpuPower())),
   GetCoreTopology: () =>
     cached(STATIC_TTL_MS, 'CPU.GetCoreTopology', () => call(raw.CPU.GetCoreTopology())),
+  GetEcPowerLimits: () =>
+    cached(CACHE_TTL_MS, 'CPU.GetEcPowerLimits', () => call(raw.CPU.GetEcPowerLimits())),
 }
 
 export const Fan = {

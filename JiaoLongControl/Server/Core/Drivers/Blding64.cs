@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Runtime.InteropServices;
 using JiaoLongControl.Server.Core.Models;
 using JiaoLongControl.Server.Core.Native;
@@ -131,6 +131,32 @@ public class Blding64 : IDisposable
         GpuFanSetSpeed(0);
         CpuFanSetSpeed(0);
         EC_RAM_WRITE(0xB20, 0x00);
+    }
+
+    /// <summary>
+    /// 只读读取 EC RAM 连续字节 (原厂功耗墙等只读遥测用; 不写 EC)。
+    /// 任何一步失败返回 null, 不做部分结果。
+    /// </summary>
+    public byte[]? ReadEcRamBlock(ushort startIndex, int count)
+    {
+        if (count <= 0 || count > 64) return null;
+        lock (_ioLock)
+        {
+            var result = new byte[count];
+            for (int i = 0; i < count; i++)
+            {
+                ushort index = (ushort)(startIndex + i);
+                byte highByte = (byte)(index >> 8);
+                byte lowByte = (byte)(index & 0xFF);
+                if (!EcSelectRegister(highByte, lowByte)) return null;
+                if (!WritePort(ECMemoryTable.EC_ADDR_PORT, 0x2E)) return null;
+                if (!WritePort(ECMemoryTable.EC_DATA_PORT, 0x12)) return null;
+                if (!WritePort(ECMemoryTable.EC_ADDR_PORT, 0x2F)) return null;
+                if (!ReadPort(ECMemoryTable.EC_DATA_PORT, out byte value)) return null;
+                result[i] = value;
+            }
+            return result;
+        }
     }
 
     /// <summary>选中 EC RAM 寄存器（地址高/低字节经 0x11/0x10 通道写入 0x2F），READ/WRITE 共用并统一容错。</summary>
