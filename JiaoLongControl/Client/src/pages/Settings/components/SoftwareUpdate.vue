@@ -155,6 +155,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <div class="space-y-4">
   <setting-card-component
     title="软件更新"
     description="同时通过 GitHub REST API 与 Release Atom 源两种方式检测新版本（各自带国内镜像兜底），可直接下载并静默安装（安装时程序会退出，完成后自动重新打开）。"
@@ -265,5 +266,6 @@ onUnmounted(() => {
     >
       github.com/YFantasyXX/JiaolongControl-F
     </button>
+  </div>
   </div>
 </template>
