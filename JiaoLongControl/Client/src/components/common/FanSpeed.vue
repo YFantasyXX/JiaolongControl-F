@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref} from 'vue'
-import {CPU, Fan, NvidiaGpu, ThrmLink} from '@/utils/bridge.ts'
+import {Message} from '@arco-design/web-vue'
+import {CPU, Fan, Maintenance, NvidiaGpu, ThrmLink} from '@/utils/bridge.ts'
 import {POLL_INTERVAL_FAN_SPEED} from '@/constants'
 
 /**
@@ -231,6 +232,11 @@ function push(key: SeriesKey, v: number) {
 
 async function poll() {
   if (!running) return
+  // 窗口隐藏/最小化到托盘时跳过采集: 7 个 bridge 往返+SVG 重算没意义
+  if (typeof document !== 'undefined' && document.hidden) {
+    timer = window.setTimeout(poll, INTERVAL)
+    return
+  }
 
   let cpuFan = 0
   let gpuFan = 0
@@ -342,6 +348,63 @@ function fmtValue(key: SeriesKey, v: number) {
   if (unit === 'W') return `${v.toFixed(1)} W`
   return `${v}°C`
 }
+
+// ===== 运行记录导出 =====
+const exporting = ref(false)
+
+function csvCell(v: string | number) {
+  const s = String(v ?? '')
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+async function exportCsv() {
+  if (exporting.value) return
+  if (stamps.value.length === 0) {
+    Message.warning('还没有可导出的数据')
+    return
+  }
+  exporting.value = true
+  try {
+    const header = [
+      '时间',
+      'CPU温度(℃)',
+      'GPU温度(℃)',
+      'CPU风扇(RPM)',
+      'GPU风扇(RPM)',
+      `${thrmName.value}风扇(RPM)`,
+      'CPU功耗(W)',
+      'GPU功耗(W)',
+    ]
+    const rows = stamps.value.map((ts, i) => {
+      const d = new Date(ts)
+      const p = (n: number) => String(n).padStart(2, '0')
+      const time = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+      return [
+        time,
+        data.value.cpuTemp[i] ?? '',
+        data.value.gpuTemp[i] ?? '',
+        data.value.cpuFan[i] ?? '',
+        data.value.gpuFan[i] ?? '',
+        data.value.thrmFan[i] ?? '',
+        data.value.cpuPower[i] ?? '',
+        data.value.gpuPower[i] ?? '',
+      ]
+        .map(csvCell)
+        .join(',')
+    })
+    const csv = [header.map(csvCell).join(','), ...rows].join('\n')
+    const res = await Maintenance.ExportCsv('runtime-trend', csv)
+    if (res.Success) {
+      Message.success(`已导出 ${rows.length} 条记录：${res.Data}`)
+    } else {
+      Message.error(res.Message || '导出失败')
+    }
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
 </script>
 
 <template>
@@ -351,13 +414,23 @@ function fmtValue(key: SeriesKey, v: number) {
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
         实时运行趋势
       </h2>
-      <a-select
-        v-model="windowMinutes"
-        size="mini"
-        style="width: 126px"
-      >
-        <a-option v-for="m in WINDOW_OPTIONS" :key="m" :value="m">最近 {{ m }} 分钟</a-option>
-      </a-select>
+      <div class="flex items-center gap-2">
+        <button
+          class="px-2 py-1 rounded-lg text-[11px] text-gray-400 hover:text-ink border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.05] transition disabled:opacity-50"
+          :disabled="exporting"
+          title="把当前缓冲的温度/转速/功耗记录导出为 CSV（存到程序目录 exports）"
+          @click="exportCsv"
+        >
+          {{ exporting ? '导出中…' : '导出 CSV' }}
+        </button>
+        <a-select
+          v-model="windowMinutes"
+          size="mini"
+          style="width: 126px"
+        >
+          <a-option v-for="m in WINDOW_OPTIONS" :key="m" :value="m">最近 {{ m }} 分钟</a-option>
+        </a-select>
+      </div>
     </div>
 
     <!-- 图例: 点击切换显隐 -->

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
@@ -157,6 +157,48 @@ namespace JiaoLongControl.Server.Core.Controllers
             public string GpuName { get; set; } = "Unknown GPU";
             public string OsVersion { get; set; } = "Unknown OS";
             public string MemoryInfo { get; set; } = "Unknown Memory";
+        }
+
+        // ---------- 供电状态 (自动方案切换用) ----------
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SystemPowerStatus
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public int BatteryLifeTime;
+            public int BatteryFullLifeTime;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+
+        /// <summary>当前是接电还是用电池 (ACLineStatus: 1=接电, 0=电池, 255=未知)</summary>
+        public CommandResult GetPowerStatus()
+        {
+            try
+            {
+                if (!GetSystemPowerStatus(out var st))
+                    return new CommandResult(false, "读取电源状态失败");
+                bool known = st.ACLineStatus != 255;
+                bool onAc = st.ACLineStatus == 1;
+                int percent = st.BatteryLifePercent == 255 ? -1 : st.BatteryLifePercent;
+                bool hasBattery = st.BatteryFlag != 128 && st.BatteryFlag != 255;
+                return new CommandResult(true, "获取成功", new
+                {
+                    Known = known,
+                    OnAc = onAc,
+                    HasBattery = hasBattery,
+                    BatteryPercent = percent,
+                });
+            }
+            catch (Exception ex)
+            {
+                return new CommandResult(false, $"读取电源状态失败: {ex.Message}");
+            }
         }
 
         // ---------- 内存 / 磁盘 使用情况 (主页监控用) ----------

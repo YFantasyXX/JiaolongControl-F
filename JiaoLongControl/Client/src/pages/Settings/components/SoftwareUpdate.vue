@@ -137,6 +137,14 @@ async function openReleasePage() {
   }
 }
 
+async function openRepoHome() {
+  try {
+    await SystemInfo.OpenUrl('https://github.com/YFantasyXX/JiaolongControl-F')
+  } catch {
+    /* 忽略 */
+  }
+}
+
 onMounted(() => {
   void check()
 })
@@ -247,4 +255,15 @@ onUnmounted(() => {
   </div>
 
   <div v-if="error" class="text-[11px] text-rose-400 px-1 -mt-1">{{ error }}</div>
+
+  <!-- 开源地址 -->
+  <div class="flex items-center gap-2 text-[11px] text-gray-500 px-1 -mt-1">
+    <span>开源地址</span>
+    <button
+      class="text-gray-400 hover:text-ink underline underline-offset-2 font-mono"
+      @click="openRepoHome"
+    >
+      github.com/YFantasyXX/JiaolongControl-F
+    </button>
+  </div>
 </template>

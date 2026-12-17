@@ -10,6 +10,15 @@ namespace JiaoLongControl.Server.Core.Controllers;
 [ClassInterface(ClassInterfaceType.AutoDual)]
 public class FanController : Blding64
 {
+    /// <summary>用户通过「应用设定 / 固定转速」锁定了手动转速 (未交还原厂 EC)</summary>
+    public bool IsManualLocked { get; private set; }
+
+    /// <summary>最近一次操作失败原因 (成功时清空)</summary>
+    public string LastError { get; private set; } = "";
+
+    /// <summary>由自动控制接管时调用, 清掉手动锁定标记</summary>
+    public void ClearManualLock() => IsManualLocked = false;
+
     public CommandResult GetFanSpeed()
     {
         Tuple<int, int> CPUGPUFanSpeed = MethodServices.GetValue<Tuple<int, int>>(MethodName.CPUGPUFanSpeed);
@@ -31,11 +40,22 @@ public class FanController : Blding64
 
         if (IsInitialized)
         {
-            GpuFanSetSpeed(fanSpeed);
-            CpuFanSetSpeed(fanSpeed);
-            return new CommandResult(true, "设置成功");
+            try
+            {
+                GpuFanSetSpeed(fanSpeed);
+                CpuFanSetSpeed(fanSpeed);
+                IsManualLocked = true;
+                LastError = "";
+                return new CommandResult(true, "设置成功");
+            }
+            catch (Exception ex)
+            {
+                LastError = $"写入风扇转速失败: {ex.Message}";
+                return new CommandResult(false, LastError);
+            }
         }
 
+        LastError = "EC 驱动未初始化，无法写入风扇转速";
         return new CommandResult(false, "设置失败");
     }
 
@@ -44,9 +64,20 @@ public class FanController : Blding64
     {
         if (IsInitialized)
         {
-            base.RemoveFanSpeed();
-            return new CommandResult(true, "设置成功");
+            try
+            {
+                base.RemoveFanSpeed();
+                IsManualLocked = false;
+                LastError = "";
+                return new CommandResult(true, "设置成功");
+            }
+            catch (Exception ex)
+            {
+                LastError = $"交还 EC 控制失败: {ex.Message}";
+                return new CommandResult(false, LastError);
+            }
         }
+        LastError = "EC 驱动未初始化，无法交还控制权";
         return new CommandResult(false, "设置失败");
     }
 

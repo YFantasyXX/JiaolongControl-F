@@ -6,6 +6,9 @@ import SoftwareUpdate from './Settings/components/SoftwareUpdate.vue'
 import ThemeSetting from './Settings/components/ThemeSetting.vue'
 import BootAutoStart from './Settings/components/BootAutoStart.vue'
 import ThrmLinkSetting from './Settings/components/ThrmLinkSetting.vue'
+import ConfigBackupSetting from './Settings/components/ConfigBackupSetting.vue'
+import AutoSwitchSetting from './Settings/components/AutoSwitchSetting.vue'
+import DiagnosticsSetting from './Settings/components/DiagnosticsSetting.vue'
 import {useConfigStore} from '@/stores/config'
 import {Update} from '@/utils/bridge'
 import type {JiaoLongConfigType} from '@/types/config'
@@ -125,6 +128,11 @@ const visibleCards = computed(() => {
 
       <!-- THRM 双向联动 (检测不到设备时可在此手动开启) -->
       <ThrmLinkSetting key="thrmlink" />
+
+      <!-- 自动切换风扇方案 / 配置备份恢复 / 诊断 -->
+      <AutoSwitchSetting key="autoswitch" />
+      <ConfigBackupSetting key="backup" />
+      <DiagnosticsSetting key="diagnostics" />
 
       <PawnIODriverMode key="pawnio" />
 

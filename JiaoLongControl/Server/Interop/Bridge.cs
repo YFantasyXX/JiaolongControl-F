@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using JiaoLongControl.Server.Core.Controllers;
 using JiaoLongControl.Server.Core.Models;
 using JiaoLongControl.Server.Core.Utils;
@@ -50,6 +50,8 @@ namespace JiaoLongControl.Server.Interop
         public OsdController Osd { get; } = new();
         public ThrmLinkController ThrmLink { get; } = new();
         public UpdateController Update { get; } = new();
+        public StatusController Status { get; } = new();
+        public MaintenanceController Maintenance { get; } = new();
 
         public void Dispose()
         {
@@ -108,6 +110,55 @@ namespace JiaoLongControl.Server.Interop
             catch (Exception ex)
             {
                 Logger.Warn($"配置差异落盘失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>从磁盘重新读取配置 (恢复备份后刷新运行时)</summary>
+        public void ReloadConfigFromDisk()
+        {
+            JiaoLongConfig fresh;
+            try
+            {
+                fresh = ConfigSerializer.Load();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"重新加载配置失败: {ex.Message}");
+                return;
+            }
+            lock (_configLock)
+            {
+                Config = fresh;
+            }
+            ThrmLink.OnConfigApplied();
+            try
+            {
+                _webView?.PostWebMessageAsJson("{\"type\":\"config-changed\"}");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"config-changed 通知失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>托盘菜单切换风扇方案: 更新激活方案并立即落盘、通知前端刷新</summary>
+        public void SetActiveFanProfile(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            lock (_configLock)
+            {
+                var fan = Config.Fan;
+                if (!fan.Profiles.Any(p => p.Name == name)) return;
+                fan.ActiveProfile = name;
+            }
+            FlushIfDirty();
+            try
+            {
+                _webView?.PostWebMessageAsJson("{\"type\":\"config-changed\"}");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"config-changed 通知失败: {ex.Message}");
             }
         }
 

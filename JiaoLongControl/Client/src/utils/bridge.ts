@@ -179,6 +179,24 @@ export interface ThrmFanInfo {
   DeviceName: string
 }
 
+/** 运行记录导出 / 配置备份恢复 / 诊断 */
+export interface BackupInfo {
+  Path: string
+  Name: string
+}
+
+export interface BackupListItem {
+  Name: string
+  SizeBytes: number
+  Time: string
+}
+
+export interface DiagnosticsResult {
+  ReportPath: string
+  Checks: { Name: string; Ok: boolean; Detail: string }[]
+  Summary: string
+}
+
 /** 常用 Bridge 端点类型映射: 与 C# Server 的控制器方法保持一致 */
 export interface BridgeApi {
   CPU: {
@@ -291,6 +309,17 @@ export interface BridgeApi {
     GetSystemOverview(): HostBridgePromise<SystemOverview>
     GetStorageInfo(): HostBridgePromise<StorageInfo>
     OpenUrl(url: string): HostBridgePromise<void>
+    GetPowerStatus(): HostBridgePromise<import('@/types/config').PowerStatusType>
+  }
+  Status: {
+    GetStatus(): HostBridgePromise<import('@/types/config').RuntimeStatusType>
+  }
+  Maintenance: {
+    ExportCsv(fileName: string, content: string): HostBridgePromise<string>
+    CreateBackup(): HostBridgePromise<BackupInfo>
+    ListBackups(): HostBridgePromise<BackupListItem[]>
+    RestoreBackup(name: string): HostBridgePromise<{ Name: string; Files: number }>
+    RunDiagnostics(): HostBridgePromise<DiagnosticsResult>
   }
   RyzenSmu: {
     SetStapmLimit(watts: number): HostBridgePromise<void>
@@ -566,6 +595,20 @@ export const SystemInfo = {
     ),
   GetStorageInfo: () => call(raw.SystemInfo.GetStorageInfo()),
   OpenUrl: (url: string) => call(raw.SystemInfo.OpenUrl(url)),
+  GetPowerStatus: () => call(raw.SystemInfo.GetPowerStatus()),
+}
+
+export const Status = {
+  GetStatus: () => call(raw.Status.GetStatus()),
+}
+
+export const Maintenance = {
+  ExportCsv: (fileName: string, content: string) =>
+    call(raw.Maintenance.ExportCsv(fileName, content)),
+  CreateBackup: () => call(raw.Maintenance.CreateBackup()),
+  ListBackups: () => call(raw.Maintenance.ListBackups()),
+  RestoreBackup: (name = '') => call(raw.Maintenance.RestoreBackup(name)),
+  RunDiagnostics: () => call(raw.Maintenance.RunDiagnostics()),
 }
 
 export const RyzenSmu = {

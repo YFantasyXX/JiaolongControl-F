@@ -117,6 +117,48 @@ export function useFanCurveEditor() {
   const profileModalVisible = ref(false)
   const profileManageVisible = ref(false)
   const profileNameInput = ref('')
+  // 方案改名 (管理方案弹窗中逐行编辑)
+  const renamingProfile = ref<string | null>(null)
+  const renameInput = ref('')
+
+  function openRename(name: string) {
+    renamingProfile.value = name
+    renameInput.value = name
+  }
+
+  function cancelRename() {
+    renamingProfile.value = null
+    renameInput.value = ''
+  }
+
+  async function confirmRename() {
+    const oldName = renamingProfile.value
+    if (!oldName || !configStore.config) return
+    const name = renameInput.value.trim()
+    if (!name) {
+      Message.warning('请输入方案名称')
+      return
+    }
+    if (name === oldName) {
+      cancelRename()
+      return
+    }
+    if (configStore.config.Fan.Profiles.some((p) => p.Name === name)) {
+      Message.warning('方案名称已存在')
+      return
+    }
+    const p = configStore.config.Fan.Profiles.find((item) => item.Name === oldName)
+    if (!p) {
+      cancelRename()
+      return
+    }
+    p.Name = name
+    if (configStore.config.Fan.ActiveProfile === oldName)
+      configStore.config.Fan.ActiveProfile = name
+    cancelRename()
+    await configStore.saveConfig()
+    Message.success(`方案已改名为「${name}」`)
+  }
 
   function applyProfileToEditor() {
     const p = activeProfile.value
@@ -171,6 +213,7 @@ export function useFanCurveEditor() {
     const idx = list.findIndex((p) => p.Name === name)
     if (idx < 0) return
     list.splice(idx, 1)
+    if (renamingProfile.value === name) cancelRename()
     if (configStore.config.Fan.ActiveProfile === name)
       configStore.config.Fan.ActiveProfile = list[0]!.Name
     applyProfileToEditor()
@@ -997,6 +1040,11 @@ export function useFanCurveEditor() {
     profileModalVisible,
     profileManageVisible,
     profileNameInput,
+    renamingProfile,
+    renameInput,
+    openRename,
+    cancelRename,
+    confirmRename,
     switchProfile,
     openNewProfile,
     createProfile,

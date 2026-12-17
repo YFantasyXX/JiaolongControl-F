@@ -798,16 +798,49 @@
           <div
             v-for="p in profiles"
             :key="p.Name"
-            class="flex items-center justify-between px-3 py-2 rounded-lg border border-ink/10"
+            class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-ink/10"
           >
-            <span class="text-[12px]">{{ p.Name }}</span>
-            <button
-              v-if="profiles.length > 1"
-              class="text-[11px] text-rose-400 hover:text-rose-300"
-              @click="removeProfile(p.Name)"
-            >
-              删除
-            </button>
+            <template v-if="renamingProfile === p.Name">
+              <a-input
+                v-model="renameInput"
+                size="mini"
+                class="flex-1"
+                allow-clear
+                @press-enter="confirmRename"
+              />
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  class="text-[11px] text-emerald-400 hover:text-emerald-300"
+                  @click="confirmRename"
+                >
+                  保存
+                </button>
+                <button
+                  class="text-[11px] text-gray-400 hover:text-ink"
+                  @click="cancelRename"
+                >
+                  取消
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <span class="text-[12px] truncate">{{ p.Name }}</span>
+              <div class="flex items-center gap-3 shrink-0">
+                <button
+                  class="text-[11px] text-gray-400 hover:text-ink"
+                  @click="openRename(p.Name)"
+                >
+                  改名
+                </button>
+                <button
+                  v-if="profiles.length > 1"
+                  class="text-[11px] text-rose-400 hover:text-rose-300"
+                  @click="removeProfile(p.Name)"
+                >
+                  删除
+                </button>
+              </div>
+            </template>
           </div>
           <p class="text-[11px] text-gray-500">至少保留一个方案。</p>
         </div>
@@ -881,6 +914,11 @@ const {
   profileModalVisible,
   profileManageVisible,
   profileNameInput,
+  renamingProfile,
+  renameInput,
+  openRename,
+  cancelRename,
+  confirmRename,
   switchProfile,
   openNewProfile,
   createProfile,

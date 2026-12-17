@@ -164,6 +164,9 @@ public class FanSection
     [ConfigComment("当前激活的风扇曲线方案名")]
     public string ActiveProfile { get; set; } = "默认";
 
+    [ConfigComment("按电源状态自动切换风扇方案 (默认关闭)")]
+    public FanAutoSwitchSection AutoSwitch { get; set; } = new();
+
     [ConfigComment("风扇曲线方案列表 (可新建多套, 切换即时生效)")]
     public List<FanProfile> Profiles { get; set; } = new()
     {
@@ -210,6 +213,18 @@ public class FanSection
             return profile;
         }
     }
+}
+
+public class FanAutoSwitchSection
+{
+    [ConfigComment("启用自动切换方案 (默认关闭, 避免打扰)")]
+    public bool Enabled { get; set; }
+
+    [ConfigComment("接通电源时使用的方案名 (留空或不存在时不切换)")]
+    public string AcProfile { get; set; } = "";
+
+    [ConfigComment("使用电池时使用的方案名 (留空或不存在时不切换)")]
+    public string BatteryProfile { get; set; } = "";
 }
 
 public class FanProfile

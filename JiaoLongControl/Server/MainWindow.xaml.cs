@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -723,10 +723,67 @@ namespace JiaoLongControl.Server
             var show = new MenuItem { Header = "显示界面" };
             show.Click += (_, _) => ShowMainWindow();
 
+            // 风扇方案快捷切换: 每次打开托盘菜单时按当前配置重建, 避免方案增删后菜单过期
+            var profileMenu = new MenuItem { Header = "风扇方案" };
+            menu.Opened += (_, _) =>
+            {
+                try
+                {
+                    profileMenu.Items.Clear();
+                    var fan = Bridge.Instance.Config.Fan;
+                    var profiles = fan.Profiles;
+                    if (profiles.Count == 0)
+                    {
+                        profileMenu.Items.Add(new MenuItem { Header = "（暂无方案）", IsEnabled = false });
+                        return;
+                    }
+                    foreach (var p in profiles)
+                    {
+                        var name = p.Name;
+                        var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = name == fan.ActiveProfile };
+                        item.Click += (_, _) =>
+                        {
+                            try
+                            {
+                                Bridge.Instance.SetActiveFanProfile(name);
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Warn($"托盘切换方案失败: {ex.Message}");
+                            }
+                        };
+                        profileMenu.Items.Add(item);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"刷新托盘方案菜单失败: {ex.Message}");
+                }
+            };
+
+            var openSource = new MenuItem { Header = "开源地址" };
+            openSource.Click += (_, _) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("https://github.com/YFantasyXX/JiaolongControl-F")
+                    {
+                        UseShellExecute = true,
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"打开开源地址失败: {ex.Message}");
+                }
+            };
+
             var exit = new MenuItem { Header = "退出" };
             exit.Click += (_, _) => ShutdownApp();
 
             menu.Items.Add(show);
+            menu.Items.Add(profileMenu);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(openSource);
             menu.Items.Add(exit);
 
             _taskbarIcon.ContextMenu = menu;

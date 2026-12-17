@@ -15,6 +15,7 @@ import CoreMonitoringComp from './Home/CoreMonitoring.vue'
 import WelcomeBannerComp from './Home/WelcomeBanner.vue'
 import StorageMonitorComp from './Home/StorageMonitor.vue'
 import FanSpeedComp from '@/components/common/FanSpeed.vue'
+import ControlStatusComp from '@/components/common/ControlStatus.vue'
 import type {StorageInfo} from '@/utils/bridge'
 
 const systemInfoStore = useSystemInfoStore()
@@ -144,6 +145,9 @@ onUnmounted(() => {
       :active-mode-name="activeMode.name"
       :active-mode-icon="activeMode.icon"
     />
+
+    <!-- 控制状态总览: 谁在接管 + 实际读数 + 最近异常 -->
+    <ControlStatusComp />
 
     <!-- Row 2: 模式 & 监控 -->
     <div class="grid grid-cols-12 gap-3 h-[250px]">

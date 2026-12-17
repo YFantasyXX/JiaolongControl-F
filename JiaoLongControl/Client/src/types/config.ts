@@ -92,6 +92,13 @@ export interface ThrmLinkStateType {
   Running: boolean
 }
 
+/** 按电源状态自动切换风扇方案 */
+export interface FanAutoSwitchSectionType {
+  Enabled: boolean
+  AcProfile: string
+  BatteryProfile: string
+}
+
 export interface FanSectionType {
   FanCurveMerge: boolean
   ManualFanSpeed: number
@@ -101,6 +108,7 @@ export interface FanSectionType {
   ThrmLink: ThrmLinkSectionType
   ActiveProfile: string
   Profiles: FanProfileType[]
+  AutoSwitch: FanAutoSwitchSectionType
 }
 
 /** 自适应学习优化设置 (与 C# AdaptiveFanSection 保持一致) */
@@ -204,4 +212,58 @@ export interface JiaoLongConfigType {
   Fan: FanSectionType
   Smu: SmuSectionType
   Osd: OsdSectionType
+}
+
+/** 控制状态总览 (Status.GetStatus) */
+export interface RuntimeStatusType {
+  Version: string
+  /** auto=蛟龙曲线接管 / manual=手动锁定 / ec=原厂 EC 温控 */
+  ControlOwner: string
+  AutoRunning: boolean
+  AdaptiveEnabled: boolean
+  ActiveProfile: string
+  FanCurveMerge: boolean
+  EcDriverReady: boolean
+  CpuTemp: number
+  GpuTemp: number
+  CpuFanRpm: number
+  GpuFanRpm: number
+  ThrmPresent: boolean
+  ThrmConnected: boolean
+  ThrmRunning: boolean
+  ThrmName: string
+  LastError: string
+  LastErrorUtc: string
+  LastUpdateUtc: string
+  SensorFailStreak: number
+  WriteFailCount: number
+  FanLastError: string
+}
+
+/** 电源状态 (SystemInfo.GetPowerStatus) */
+export interface PowerStatusType {
+  Known: boolean
+  OnAc: boolean
+  HasBattery: boolean
+  BatteryPercent: number
+}
+
+/** 诊断检查项 */
+export interface DiagnosticCheckType {
+  Name: string
+  Ok: boolean
+  Detail: string
+}
+
+export interface DiagnosticResultType {
+  ReportPath: string
+  Checks: DiagnosticCheckType[]
+  Summary: string
+}
+
+/** 配置备份条目 */
+export interface BackupItemType {
+  Name: string
+  SizeBytes: number
+  Time: string
 }

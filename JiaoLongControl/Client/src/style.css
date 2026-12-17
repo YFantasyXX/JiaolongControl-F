@@ -246,3 +246,78 @@ html:not([data-theme='light']) .arco-modal-mask {
     scroll-behavior: auto !important;
   }
 }
+
+/* ===== 深色主题下 Arco 表单控件主题化 =====
+ * 浅色使用 Arco 原生样式; 深色下把白底下拉/输入/数字框统一成面板色, 避免刺眼白块 */
+html:not([data-theme='light']) .arco-select-view,
+html:not([data-theme='light']) .arco-input-wrapper,
+html:not([data-theme='light']) .arco-input-inner-wrapper,
+html:not([data-theme='light']) .arco-textarea-wrapper,
+html:not([data-theme='light']) .arco-input-number {
+  background-color: var(--color-panel-elevated) !important;
+  border: 1px solid var(--color-line-soft) !important;
+  color: var(--color-text-main) !important;
+  border-radius: 6px !important;
+}
+html:not([data-theme='light']) .arco-select-view:hover,
+html:not([data-theme='light']) .arco-input-wrapper:hover,
+html:not([data-theme='light']) .arco-input-inner-wrapper:hover {
+  border-color: color-mix(in srgb, var(--color-text-main) 22%, transparent) !important;
+}
+html:not([data-theme='light']) .arco-select-view-focus,
+html:not([data-theme='light']) .arco-input-wrapper-focus,
+html:not([data-theme='light']) .arco-input-inner-wrapper-focus {
+  border-color: var(--color-accent-purple) !important;
+}
+html:not([data-theme='light']) .arco-select-view-value,
+html:not([data-theme='light']) .arco-select-view-input,
+html:not([data-theme='light']) .arco-select-view-placeholder,
+html:not([data-theme='light']) .arco-select-view-suffix,
+html:not([data-theme='light']) .arco-select-suffix-icon,
+html:not([data-theme='light']) .arco-input,
+html:not([data-theme='light']) .arco-input-number-input,
+html:not([data-theme='light']) .arco-input-number .arco-input,
+html:not([data-theme='light']) .arco-textarea {
+  color: var(--color-text-main) !important;
+  background-color: transparent !important;
+}
+html:not([data-theme='light']) .arco-input::placeholder,
+html:not([data-theme='light']) .arco-textarea::placeholder,
+html:not([data-theme='light']) .arco-select-view-placeholder {
+  color: var(--color-text-muted) !important;
+}
+html:not([data-theme='light']) .arco-input-number .arco-input-number-step-button {
+  background-color: var(--color-panel-bg) !important;
+  color: var(--color-text-main) !important;
+}
+html:not([data-theme='light']) .arco-input-number .arco-input-number-step-button:hover {
+  background-color: var(--color-panel-active) !important;
+}
+/* 下拉/气泡弹层与选项 */
+html:not([data-theme='light']) .arco-select-popup,
+html:not([data-theme='light']) .arco-select-dropdown,
+html:not([data-theme='light']) .arco-trigger-popup .arco-select-popup {
+  background-color: var(--color-panel-bg) !important;
+  border: 1px solid var(--color-line) !important;
+  box-shadow: 0 12px 36px var(--color-shadow-pop) !important;
+}
+html:not([data-theme='light']) .arco-select-option {
+  color: var(--color-text-main) !important;
+  background-color: transparent !important;
+}
+html:not([data-theme='light']) .arco-select-option-hover,
+html:not([data-theme='light']) .arco-select-option:hover,
+html:not([data-theme='light']) .arco-select-option-active {
+  background-color: var(--color-panel-active) !important;
+  color: var(--color-text-main) !important;
+}
+html:not([data-theme='light']) .arco-select-option-selected {
+  color: var(--color-accent-purple) !important;
+  font-weight: 600;
+}
+html:not([data-theme='light']) .arco-select-group-title {
+  color: var(--color-text-muted) !important;
+}
+html:not([data-theme='light']) .arco-empty .arco-empty-description {
+  color: var(--color-text-muted) !important;
+}

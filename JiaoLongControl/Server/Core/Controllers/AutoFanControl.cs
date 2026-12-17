@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using JiaoLongControl.Server.Core.Models;
 using JiaoLongControl.Server.Core.Utils;
@@ -53,6 +53,42 @@ public class AutoFanControl : IDisposable
     private Task? _controlTask;
     private CancellationTokenSource? _cts;
     private volatile bool _isRunning;
+    /// <summary>Start() 已同步置位, 比 _isRunning(循环线程置位, 有调度延迟) 可靠</summary>
+    private volatile bool _started;
+
+    // ===== 运行态与异常保护 =====
+    private string _lastError = "";
+    private string _lastErrorUtc = "";
+    private long _lastTickUnix;
+    private int _sensorFailStreak;
+    private int _writeFailCount;
+    private int _appliedCpuByte = -1;
+    private int _appliedGpuByte = -1;
+
+    public bool RuntimeRunning => _started || _isRunning;
+    public string LastError => _lastError;
+    public string LastErrorUtc => _lastErrorUtc;
+    public int SensorFailStreak => _sensorFailStreak;
+    public int WriteFailCount => _writeFailCount;
+    public long LastTickUnix => Interlocked.Read(ref _lastTickUnix);
+    public int AppliedCpuByte => _appliedCpuByte;
+    public int AppliedGpuByte => _appliedGpuByte;
+
+    private void SetError(string msg)
+    {
+        _lastError = msg;
+        _lastErrorUtc = DateTime.UtcNow.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+        Logger.Warn("AutoFan 异常: " + msg);
+    }
+
+    private void ClearError()
+    {
+        if (_lastError.Length > 0)
+        {
+            _lastError = "";
+            _lastErrorUtc = "";
+        }
+    }
 
     public void Dispose()
     {
@@ -62,7 +98,8 @@ public class AutoFanControl : IDisposable
 
     public CommandResult IsRunning()
     {
-        return new CommandResult(_isRunning, _isRunning ? "自动风扇控制正在运行" : "自动风扇控制没有在运行中", _isRunning);
+        bool running = _started || _isRunning;
+        return new CommandResult(running, running ? "自动风扇控制正在运行" : "自动风扇控制没有在运行中", running);
     }
 
     /// <summary>学习状态快照 (曲线编辑器叠加显示用)</summary>
@@ -94,29 +131,47 @@ public class AutoFanControl : IDisposable
 
     public CommandResult Start()
     {
-        if (_isRunning)
+        // 用同步置位的 _started 判重: 连续两次 Start 否则会起两个循环互相打架
+        if (_started)
             return new CommandResult(true, "自动风扇控制已经运行中");
 
-        AdaptiveFanStore.Load(_adaptiveCpu, _adaptiveGpu);
-        _lastTickSeconds = 0;
+        _started = true;
+        try
+        {
+            AdaptiveFanStore.Load(_adaptiveCpu, _adaptiveGpu);
+            _lastTickSeconds = 0;
+            _sensorFailStreak = 0;
+            ClearError();
 
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
-        _controlTask = Task.Factory.StartNew(
-            () => ControlLoop(token),
-            token,
-            TaskCreationOptions.LongRunning,
-            TaskScheduler.Default
-        );
-        Thread.Sleep(50);
-        return new CommandResult(true, "自动风扇控制启动");
+            // 切到接管模式: 清掉手动锁定标记, 并释放一次 EC 手动写入
+            Bridge.Instance.Fan.ClearManualLock();
+
+            _cts?.Dispose();
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            _controlTask = Task.Factory.StartNew(
+                () => ControlLoop(token),
+                token,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default
+            );
+            Thread.Sleep(50);
+            return new CommandResult(true, "自动风扇控制启动");
+        }
+        catch (Exception ex)
+        {
+            _started = false;
+            SetError($"启动自动风扇控制失败: {ex.Message}");
+            return new CommandResult(false, "自动风扇控制启动失败");
+        }
     }
 
     public CommandResult Stop()
     {
-        if (!_isRunning)
+        if (!_started && !_isRunning)
             return new CommandResult(true, "自动风扇控制没有在运行中");
         Logger.Info("Auto Fan Control stopping...");
+        _started = false;
         _cts?.Cancel();
         try
         {
@@ -156,6 +211,7 @@ public class AutoFanControl : IDisposable
                     var cpuTempResult = Bridge.Instance.CPU.GetCPUThermometer();
                     if (!cpuTempResult.Success || cpuTempResult.Data == null)
                     {
+                        HandleSensorFail("CPU 温度读取失败");
                         Task.Delay(IntervalMs, token).Wait(token);
                         continue;
                     }
@@ -163,9 +219,11 @@ public class AutoFanControl : IDisposable
                     float rawCpuTemp = Convert.ToSingle(cpuTempResult.Data);
                     if (rawCpuTemp <= 0 || rawCpuTemp >= 150)
                     {
+                        HandleSensorFail($"CPU 温度读数异常 ({rawCpuTemp:F1}℃)");
                         Task.Delay(IntervalMs, token).Wait(token);
                         continue;
                     }
+                    _sensorFailStreak = 0;
 
                     var adaptiveCfg = Bridge.Instance.Config.Fan.Adaptive;
                     float alphaUp = AlphaUpFor(adaptiveCfg.SmoothLevel);
@@ -233,6 +291,12 @@ public class AutoFanControl : IDisposable
                         ? ProcessAndApplyFanSpeed(FanType.GPU, appliedGpuTarget, dt, gpuHardLimit)
                         : -1;
 
+                    _appliedCpuByte = appliedCpuByte;
+                    _appliedGpuByte = appliedGpuByte;
+                    Interlocked.Exchange(ref _lastTickUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    if (_lastError.Length > 0 && _writeFailCount == 0 && _sensorFailStreak == 0)
+                        ClearError();
+
                     FeedAdaptive(dt, smoothedCpuTemp, appliedCpuByte, curveCpuTarget,
                         smoothedGpuTemp, appliedGpuByte, curveGpuTarget);
                     PersistAdaptiveIfDue();
@@ -253,8 +317,18 @@ public class AutoFanControl : IDisposable
         finally
         {
             _isRunning = false;
+            _started = false;
             Logger.Info("Auto Fan Control stopped.");
         }
+    }
+
+    /// <summary>连续传感器失败计数; 前两次静默重试, 第 3 次起暴露错误并保留基础曲线控制</summary>
+    private void HandleSensorFail(string reason)
+    {
+        _sensorFailStreak++;
+        if (_sensorFailStreak == 1) return;
+        if (_sensorFailStreak >= 3)
+            SetError($"{reason}（连续 {_sensorFailStreak} 次）；风扇保持上一有效控制目标");
     }
 
     /// <summary>
@@ -343,15 +417,27 @@ public class AutoFanControl : IDisposable
         if (finalSpeedByte == state.LastAppliedByte) return finalSpeedByte;
 
         int rpm = finalSpeedByte * RPM_UNIT_DIVISOR;
-        if (type == FanType.CPU)
+        try
         {
-            Bridge.Instance.Fan.CpuFanSetSpeed((byte)finalSpeedByte);
-            Logger.Info($"CPU Temp: {state.SmoothedTemp:F1}°C | CPU Fan Applied: {rpm} RPM");
+            if (type == FanType.CPU)
+            {
+                Bridge.Instance.Fan.CpuFanSetSpeed((byte)finalSpeedByte);
+                Logger.Info($"CPU Temp: {state.SmoothedTemp:F1}°C | CPU Fan Applied: {rpm} RPM");
+            }
+            else if (type == FanType.GPU)
+            {
+                Bridge.Instance.Fan.GpuFanSetSpeed((byte)finalSpeedByte);
+                Logger.Info($"GPU Temp: {state.SmoothedTemp:F1}°C | GPU Fan Applied: {rpm} RPM");
+            }
+            _writeFailCount = 0;
         }
-        else if (type == FanType.GPU)
+        catch (Exception ex)
         {
-            Bridge.Instance.Fan.GpuFanSetSpeed((byte)finalSpeedByte);
-            Logger.Info($"GPU Temp: {state.SmoothedTemp:F1}°C | GPU Fan Applied: {rpm} RPM");
+            // 写入失败: 下一拍重试同一目标 (不记已应用), 并暴露错误
+            Interlocked.Increment(ref _writeFailCount);
+            state.LastAppliedByte = -1;
+            SetError($"写入 {(type == FanType.CPU ? "CPU" : "GPU")} 风扇转速失败: {ex.Message}");
+            return finalSpeedByte;
         }
 
         state.LastAppliedByte = finalSpeedByte;
