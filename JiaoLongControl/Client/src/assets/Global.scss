@@ -44,6 +44,7 @@
   --jl-rose-400: #fb7185;
   --jl-blue-300: #93c5fd;
   --jl-blue-400: #60a5fa;
+  --jl-sky-400: #38bdf8;
   --jl-orange-400: #fb923c;
   --jl-red-400: #f87171;
   --jl-green-400: #4ade80;
@@ -92,6 +93,8 @@
   --jl-rose-400: #e11d48;
   --jl-blue-300: #1d4ed8;
   --jl-blue-400: #2563eb;
+  /* sky-400 浅色下收敛为深天蓝, 避免亮青/亮蓝在白底卡片上对比不足 */
+  --jl-sky-400: #0369a1;
   --jl-orange-400: #ea580c;
   --jl-red-400: #dc2626;
   --jl-green-400: #16a34a;

@@ -14,6 +14,7 @@ import PerformanceModeComp from './Home/PerformanceMode.vue'
 import CoreMonitoringComp from './Home/CoreMonitoring.vue'
 import WelcomeBannerComp from './Home/WelcomeBanner.vue'
 import StorageMonitorComp from './Home/StorageMonitor.vue'
+import SceneSwitcherComp from './Home/SceneSwitcher.vue'
 import FanSpeedComp from '@/components/common/FanSpeed.vue'
 import ControlStatusComp from '@/components/common/ControlStatus.vue'
 import type {StorageInfo} from '@/utils/bridge'
@@ -145,6 +146,9 @@ onUnmounted(() => {
       :active-mode-name="activeMode.name"
       :active-mode-icon="activeMode.icon"
     />
+
+    <!-- 场景一键切换 -->
+    <SceneSwitcherComp />
 
     <!-- 控制状态总览: 谁在接管 + 实际读数 + 最近异常 -->
     <ControlStatusComp />

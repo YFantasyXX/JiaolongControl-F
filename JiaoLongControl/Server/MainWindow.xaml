@@ -13,12 +13,15 @@
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" 
                       ResizeBorderThickness="6" 
-                      GlassFrameThickness="-1" 
+                      GlassFrameThickness="0" 
                       CornerRadius="0"/>
     </WindowChrome.WindowChrome>
 
-    <Grid>
+    <!-- 2px 外框: 用 WPF Border 显式着色 (深色主题 #0D1025→#070B1C, 浅色 #F7F9FD→#E9EDF5),
+         不依赖 Window 背景 / DWM 玻璃框。GlassFrameThickness=-1 时整窗为玻璃框, 边缘 2px
+         会露出系统浅色底形成白边, 改为 0 后由这层 Border 自己画。 -->
+    <Border x:Name="WindowFrame" Background="Transparent">
         <!-- 2px 边框: 这圈是 WPF 自己的区域 (不被 WebView2 子窗口覆盖), WebView2 会吞掉边缘鼠标消息, 没有这圈边框时 左右下三边与两个下角无法拖拽缩放 -->
         <Grid x:Name="WebViewHost" Margin="2"/>
-    </Grid>
+    </Border>
 </Window>

@@ -2,12 +2,12 @@
 import CpuDie from '@/components/common/CpuDie.vue'
 import EditableValue from '@/components/common/EditableValue.vue'
 
-import {computed, onMounted, ref} from 'vue'
+import {computed, onMounted, ref, watch} from 'vue'
 import {Message} from '@arco-design/web-vue'
 import {CPU, type CpuInfo, type CpuTopologyInfo, Power, RyzenSmu} from '@/utils/bridge.ts'
 import {useConfigStore} from '@/stores/config'
 import {useSystemInfoStore} from '@/stores/systemInfo'
-import type {CpuProfileDataType} from '@/types/config'
+import type {CpuProfileDataType, CpuProfileEntryType} from '@/types/config'
 import {CPU_PROFILE_DEFAULTS} from '@/constants'
 
 const loading = ref(false)
@@ -68,37 +68,44 @@ const CPUData = computed(() => configStore.config?.Cpu)
 const SmuData = computed(() => configStore.config?.Smu)
 const cpuStats = computed(() => systemInfoStore.cpuStats)
 
+/** 频率进度条基准: 固定 5.2 GHz, 不随当前档位 / 未应用设置跳变 */
+const FREQ_BAR_BASE_MHZ = 5200
+
 /** 实时状态进度条: 标签/取值文本/占比宽度/配色 */
 const cpuMetrics = computed(() => {
   const s = cpuStats.value
-  const pct = (v: number, max: number) => `${Math.min((v / max) * 100, 100)}%`
+  const pct = (v: number, max: number) => `${Math.min(Math.max(v / max, 0) * 100, 100)}%`
+  const freq = s?.FrequencyMhz
+  const volt = s?.Voltage
+  const usage = s?.Usage
+  const temp = s?.Temperature
   return [
     {
       label: '频率',
-      text: s?.FrequencyMhz ? (s.FrequencyMhz / 1000).toFixed(2) : '0.00',
-      unit: 'GHz',
-      width: s?.FrequencyMhz ? pct(s.FrequencyMhz, activeProfile.value.CpuMaxFrequency || 5000) : '0%',
+      text: freq != null ? (freq / 1000).toFixed(2) : '--',
+      unit: freq != null ? 'GHz' : '',
+      width: freq != null ? pct(freq, FREQ_BAR_BASE_MHZ) : '0%',
       barClass: 'bg-cyber-purple',
     },
     {
       label: '电压',
-      text: s?.Voltage ? s.Voltage.toFixed(3) : '0.000',
-      unit: 'V',
-      width: s?.Voltage ? pct(s.Voltage, 1.5) : '0%',
+      text: volt != null ? volt.toFixed(3) : '--',
+      unit: volt != null ? 'V' : '',
+      width: volt != null ? pct(volt, 1.5) : '0%',
       barClass: 'bg-cyber-purple',
     },
     {
       label: '使用率',
-      text: String(s?.Usage || 0),
-      unit: '%',
-      width: `${s?.Usage || 0}%`,
+      text: usage != null ? String(usage) : '--',
+      unit: usage != null ? '%' : '',
+      width: usage != null ? `${Math.min(Math.max(usage, 0), 100)}%` : '0%',
       barClass: 'bg-[#3B82F6]',
     },
     {
       label: '温度',
-      text: String(s?.Temperature || 0),
-      unit: '°C',
-      width: `${Math.min(s?.Temperature || 0, 100)}%`,
+      text: temp != null ? String(temp) : '--',
+      unit: temp != null ? '°C' : '',
+      width: temp != null ? `${Math.min(Math.max(temp, 0), 100)}%` : '0%',
       barClass: 'bg-cyber-purple',
     },
   ]
@@ -110,46 +117,209 @@ const perCoreMode = computed(() => configStore.config?.App.CpuCurveOptimizerPerC
 // 页面内部交互状态
 const selectedProfile = ref('default')
 
-// 配置文件卡片: 从配置恢复上次选中的档位（不覆盖已保存的值）
-const profiles = [
-  { key: 'default', title: '默认配置', desc: '平衡性能与功耗' },
-  { key: 'performance', title: '高性能模式', desc: '释放最大性能' },
-  { key: 'saving', title: '节能模式', desc: '降低功耗与温度' },
-  { key: 'custom', title: '自定义配置', desc: '自定义参数设置' },
-] as const
-
-// 从配置恢复上次选中的档位（不覆盖已保存的值）
-if (CPUData.value?.CpuProfile) {
-  selectedProfile.value = CPUData.value.CpuProfile
+/** 内置档位不可删除 (可改名) */
+const PROTECTED_PROFILE_IDS = ['default', 'performance', 'saving']
+function isBuiltinProfile(id: string) {
+  return PROTECTED_PROFILE_IDS.includes(id)
 }
 
-// 档位名 -> 配置块字段名（config.yaml 中 Cpu 下的 Default/Performance/Saving/Custom）
-function profileKey(profile: string): 'Default' | 'Performance' | 'Saving' | 'Custom' {
-  const map: Record<string, 'Default' | 'Performance' | 'Saving' | 'Custom'> = {
-    default: 'Default',
-    performance: 'Performance',
-    saving: 'Saving',
-    custom: 'Custom',
-  }
-  return map[profile] ?? 'Default'
+const profiles = computed<CpuProfileEntryType[]>(() => CPUData.value?.Profiles ?? [])
+
+// 兜底档位: 正常配置经后端 Normalize 后不会走到这里
+const FALLBACK_PROFILE: CpuProfileEntryType = {
+  Id: 'default',
+  Name: '默认配置',
+  ...CPU_PROFILE_DEFAULTS.Default,
 }
 
-// 当前选中档位的参数块（滑块直接绑定它；切换档位即切换绑定的数据源）
-const activeProfile = computed<CpuProfileDataType>(() => {
-  const cpu = CPUData.value
-  return (cpu?.[profileKey(selectedProfile.value)] ?? cpu?.Default) as CpuProfileDataType
+// 当前选中档位（滑块直接绑定它；切换档位即切换绑定的数据源）
+const activeProfile = computed<CpuProfileEntryType>(() => {
+  const list = profiles.value
+  return list.find((p) => p.Id === selectedProfile.value) ?? list[0] ?? FALLBACK_PROFILE
 })
 
+// 配置从后端重新加载后同步选中项 (如点击取消)
+watch(
+  () => CPUData.value?.CpuProfile,
+  (id) => {
+    if (id && profiles.value.some((p) => p.Id === id)) selectedProfile.value = id
+  },
+  {immediate: true},
+)
+
 // 切换档位：只改选中标记，界面滑块绑定的 activeProfile 随之指向该档位块
-function selectProfile(profile: string) {
-  selectedProfile.value = profile
-  if (CPUData.value) CPUData.value.CpuProfile = profile
+function selectProfile(id: string) {
+  if (!profiles.value.some((p) => p.Id === id)) return
+  selectedProfile.value = id
+  if (CPUData.value) CPUData.value.CpuProfile = id
+}
+
+function profileSummary(p: CpuProfileEntryType) {
+  return `${p.CpuLongPower}W / ${p.CpuShortPower}W · ${p.CpuTempWall}°C`
+}
+
+// --- 新建 / 改名 / 删除配置 ---
+const profileModalVisible = ref(false)
+const profileModalMode = ref<'new' | 'rename'>('new')
+const profileNameInput = ref('')
+const editingProfileId = ref('')
+const profileSaving = ref(false)
+
+function nextProfileName() {
+  const names = new Set(profiles.value.map((p) => p.Name))
+  let i = 1
+  while (names.has(`自定义 ${i}`)) i++
+  return `自定义 ${i}`
+}
+
+function openNewProfile() {
+  profileModalMode.value = 'new'
+  editingProfileId.value = ''
+  profileNameInput.value = nextProfileName()
+  profileModalVisible.value = true
+}
+
+function openRenameProfile(p: CpuProfileEntryType) {
+  profileModalMode.value = 'rename'
+  editingProfileId.value = p.Id
+  profileNameInput.value = p.Name
+  profileModalVisible.value = true
+}
+
+async function confirmProfileModal() {
+  const cpu = CPUData.value
+  if (!cpu) return
+  const name = profileNameInput.value.trim()
+  if (!name) {
+    Message.warning('请输入配置名称')
+    return
+  }
+  if (name.length > 20) {
+    Message.warning('配置名称最多 20 个字符')
+    return
+  }
+  const dup = cpu.Profiles.some(
+    (p) => p.Name === name && !(profileModalMode.value === 'rename' && p.Id === editingProfileId.value),
+  )
+  if (dup) {
+    Message.warning('配置名称已存在')
+    return
+  }
+  profileSaving.value = true
+  try {
+    if (profileModalMode.value === 'new') {
+      // 复制当前档位参数作为新配置起点
+      const src = activeProfile.value
+      let id = `custom-${Date.now().toString(36)}`
+      while (cpu.Profiles.some((p) => p.Id === id)) id += 'x'
+      const entry: CpuProfileEntryType = {
+        Id: id,
+        Name: name,
+        CpuLongPower: src.CpuLongPower,
+        CpuShortPower: src.CpuShortPower,
+        CpuTempWall: src.CpuTempWall,
+        CpuMaxFrequency: src.CpuMaxFrequency,
+        CpuTurbo: src.CpuTurbo,
+      }
+      const prevProfile = cpu.CpuProfile
+      const prevSelected = selectedProfile.value
+      cpu.Profiles.push(entry)
+      selectedProfile.value = id
+      cpu.CpuProfile = id
+      profileModalVisible.value = false
+      const saveRes = await configStore.saveConfig()
+      if (!saveRes?.Success) {
+        // 保存失败回滚, 避免界面与磁盘不一致
+        const idx = cpu.Profiles.findIndex((p) => p.Id === id)
+        if (idx >= 0) cpu.Profiles.splice(idx, 1)
+        cpu.CpuProfile = prevProfile
+        selectedProfile.value = prevSelected
+        Message.error(saveRes?.Message || '新建配置保存失败')
+        return
+      }
+      Message.success(`已新建配置「${name}」，复制了当前参数`)
+    } else {
+      const p = cpu.Profiles.find((x) => x.Id === editingProfileId.value)
+      if (!p) return
+      if (p.Name === name) {
+        profileModalVisible.value = false
+        return
+      }
+      const oldName = p.Name
+      p.Name = name
+      profileModalVisible.value = false
+      const saveRes = await configStore.saveConfig()
+      if (!saveRes?.Success) {
+        p.Name = oldName
+        Message.error(saveRes?.Message || '改名保存失败')
+        return
+      }
+      Message.success(`已改名为「${name}」`)
+    }
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+async function removeProfile(p: CpuProfileEntryType) {
+  const cpu = CPUData.value
+  if (!cpu) return
+  if (isBuiltinProfile(p.Id)) {
+    Message.warning('内置配置不可删除')
+    return
+  }
+  if (cpu.Profiles.length <= 1) {
+    Message.warning('至少保留一个配置')
+    return
+  }
+  const idx = cpu.Profiles.findIndex((x) => x.Id === p.Id)
+  if (idx < 0) return
+  const prevProfile = cpu.CpuProfile
+  const prevSelected = selectedProfile.value
+  cpu.Profiles.splice(idx, 1)
+  if (cpu.CpuProfile === p.Id || selectedProfile.value === p.Id) {
+    const next = cpu.Profiles[0]
+    if (next) {
+      selectedProfile.value = next.Id
+      cpu.CpuProfile = next.Id
+    }
+  }
+  const saveRes = await configStore.saveConfig()
+  if (!saveRes?.Success) {
+    cpu.Profiles.splice(idx, 0, p)
+    cpu.CpuProfile = prevProfile
+    selectedProfile.value = prevSelected
+    Message.error(saveRes?.Message || '删除配置保存失败')
+    return
+  }
+  Message.success(`已删除配置「${p.Name}」`)
 }
 
 // 统一应用逻辑: best-effort——单步失败记录并继续, 最后保存配置并汇总结果。
 // 不做"全有全无": 单点失败(如 SMU 邮箱异常)不应让已生效的功耗/温度设置整体丢失配置。
 async function handleApplyAll() {
   if (!CPUData.value || !activeProfile.value) return
+  const p = activeProfile.value
+  // 提交前校验参数合法性, 避免固件忽略或异常
+  if (p.CpuLongPower < 30 || p.CpuLongPower > 255 || p.CpuShortPower < 30 || p.CpuShortPower > 255) {
+    Message.error('功耗限制需在 30~255 W 之间')
+    return
+  }
+  if (p.CpuLongPower > p.CpuShortPower) {
+    Message.error('长时功耗 PL1 不能大于短时功耗 PL2')
+    return
+  }
+  if (p.CpuTempWall < 60 || p.CpuTempWall > 105) {
+    Message.error('温度墙需在 60~105 °C 之间')
+    return
+  }
+  if (p.CpuMaxFrequency < 1000 || p.CpuMaxFrequency > 5400) {
+    Message.error('最大睿频需在 1000~5400 MHz 之间')
+    return
+  }
+  if (p.CpuMaxFrequency > 5200) {
+    Message.warning('最大睿频超过 5200 MHz（7845HX 标称睿频），可能超出硬件规格并被固件忽略')
+  }
   loading.value = true
   try {
     const failures: string[] = []
@@ -226,16 +396,24 @@ async function handleApplyAll() {
 }
 
 // 重置当前选中档位的出厂默认参数 (不切换档位)
+function defaultForProfile(id: string): CpuProfileDataType {
+  const map: Record<string, CpuProfileDataType> = {
+    default: CPU_PROFILE_DEFAULTS.Default,
+    performance: CPU_PROFILE_DEFAULTS.Performance,
+    saving: CPU_PROFILE_DEFAULTS.Saving,
+    custom: CPU_PROFILE_DEFAULTS.Custom,
+  }
+  return map[id] ?? CPU_PROFILE_DEFAULTS.Custom
+}
+
 async function handleReset() {
-  const key = profileKey(selectedProfile.value)
-  const defaults = CPU_PROFILE_DEFAULTS[key]
-  if (!CPUData.value || !defaults) return
-  Object.assign(CPUData.value[key], defaults)
+  if (!CPUData.value) return
+  const p = activeProfile.value
+  Object.assign(p, defaultForProfile(p.Id))
   try {
     const saveRes = await configStore.saveConfig()
-    const profileTitle = profiles.find((p) => p.key === selectedProfile.value)?.title ?? ''
     if (saveRes?.Success) {
-      Message.info(`「${profileTitle}」参数已恢复为出厂默认`)
+      Message.info(`「${p.Name}」参数已恢复为出厂默认`)
     } else {
       Message.error(saveRes?.Message || '重置值保存失败')
     }
@@ -248,7 +426,7 @@ async function handleReset() {
 async function handleCancel() {
   try {
     await configStore.fetchConfig(true)
-    selectedProfile.value = CPUData.value?.CpuProfile ?? 'default'
+    if (CPUData.value?.CpuProfile) selectedProfile.value = CPUData.value.CpuProfile
     Message.info('已取消修改')
   } catch {
     Message.error('重新加载配置失败')
@@ -273,27 +451,76 @@ async function handleCancel() {
         >
           <div class="flex justify-between items-center mb-4">
             <h2 class="text-[13px] font-semibold text-gray-300">CPU 配置文件</h2>
+            <span class="text-[11px] text-gray-500">悬停卡片可改名 / 删除</span>
           </div>
 
           <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div
               v-for="p in profiles"
-              :key="p.key"
+              :key="p.Id"
               :class="[
-                'border rounded-xl p-4 cursor-pointer transition duration-300 flex flex-col justify-between h-[96px]',
-                selectedProfile === p.key
+                'group border rounded-xl p-4 cursor-pointer transition duration-300 flex flex-col justify-between h-[96px]',
+                selectedProfile === p.Id
                   ? 'profile-active border-cyber-purple bg-panel-active shadow-[0_0_15px_rgba(138,43,226,0.25)]'
                   : 'border-ink/[0.05] bg-panel hover:border-ink/10',
               ]"
-              @click="selectProfile(p.key)"
+              @click="selectProfile(p.Id)"
             >
-              <span
-                class="text-xs font-semibold"
-                :class="selectedProfile === p.key ? 'text-ink' : 'text-gray-300'"
-                >{{ p.title }}</span
-              >
-              <span class="text-[11px] text-gray-500">{{ p.desc }}</span>
+              <div class="flex items-start justify-between gap-1">
+                <span
+                  class="text-xs font-semibold truncate min-w-0"
+                  :class="selectedProfile === p.Id ? 'text-ink' : 'text-gray-300'"
+                  :title="p.Name"
+                  >{{ p.Name }}</span
+                >
+                <div
+                  class="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+                >
+                  <button
+                    class="w-5 h-5 flex items-center justify-center rounded text-gray-500 hover:text-ink hover:bg-ink/[0.07] transition-colors"
+                    title="重命名"
+                    @click.stop="openRenameProfile(p)"
+                  >
+                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M15.232 5.232l3.536 3.536M4 20h4l10.5-10.5a2.5 2.5 0 00-3.536-3.536L4.5 16.5V20z"
+                      />
+                    </svg>
+                  </button>
+                  <button
+                    v-if="!isBuiltinProfile(p.Id)"
+                    class="w-5 h-5 flex items-center justify-center rounded text-rose-400/80 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                    title="删除"
+                    @click.stop="removeProfile(p)"
+                  >
+                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0l1 12a1 1 0 001 1h6a1 1 0 001-1l1-12"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <span class="text-[11px] text-gray-500 font-mono truncate">{{ profileSummary(p) }}</span>
             </div>
+
+            <!-- 新建配置 -->
+            <button
+              class="border border-dashed border-ink/15 rounded-xl p-4 flex flex-col items-center justify-center gap-1 h-[96px] text-gray-500 hover:text-ink hover:border-ink/30 hover:bg-ink/[0.02] transition-colors"
+              title="复制当前配置的参数新建一个配置"
+              @click="openNewProfile"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v14m-7-7h14" />
+              </svg>
+              <span class="text-[11px] font-medium">新建配置</span>
+            </button>
           </div>
         </div>
 
@@ -309,7 +536,9 @@ async function handleCancel() {
               <div class="flex justify-between items-center text-xs">
                 <span class="text-gray-300 flex items-center gap-1"
                   >长时功耗限制 (PL1)
-                  <span class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                  <span
+                    class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                    title="长时功耗限制：CPU 持续负载下长期维持的功耗上限 (PPT Limit)"
                     >ⓘ</span
                   ></span
                 >
@@ -329,7 +558,9 @@ async function handleCancel() {
               <div class="flex justify-between items-center text-xs">
                 <span class="text-gray-300 flex items-center gap-1"
                   >短时功耗限制 (PL2)
-                  <span class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                  <span
+                    class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                    title="短时功耗限制：CPU 短时爆发负载可达到的功耗上限，应不低于 PL1"
                     >ⓘ</span
                   ></span
                 >
@@ -349,7 +580,9 @@ async function handleCancel() {
               <div class="flex justify-between items-center text-xs">
                 <span class="text-gray-300 flex items-center gap-1"
                   >核心电压偏移 (CO)
-                  <span class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                  <span
+                    class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                    title="Curve Optimizer 核心电压偏移：负值降压降温、正值加压超频，范围 -50~50"
                     >ⓘ</span
                   ></span
                 >
@@ -382,7 +615,9 @@ async function handleCancel() {
               <div class="flex justify-between items-center text-xs">
                 <span class="text-gray-300 flex items-center gap-1"
                   >CPU 温度墙
-                  <span class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                  <span
+                    class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                    title="CPU 温度达到该值时触发降频限温，范围 60~105 °C"
                     >ⓘ</span
                   ></span
                 >
@@ -402,7 +637,9 @@ async function handleCancel() {
               <div class="flex justify-between items-center text-xs">
                 <span class="text-gray-300 flex items-center gap-1"
                   >最大睿频频率
-                  <span class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                  <span
+                    class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                    title="CPU 最高运行频率上限；调低可降低功耗与温度"
                     >ⓘ</span
                   ></span
                 >
@@ -562,6 +799,33 @@ async function handleCancel() {
         </div>
       </div>
     </div>
+
+    <!-- 新建 / 重命名配置弹窗 -->
+    <a-modal
+      v-model:visible="profileModalVisible"
+      :title="profileModalMode === 'new' ? '新建 CPU 配置' : '重命名配置'"
+      :mask-closable="false"
+      :ok-loading="profileSaving"
+      @ok="confirmProfileModal"
+    >
+      <div class="space-y-3">
+        <p class="text-[11px] text-gray-500">
+          {{
+            profileModalMode === 'new'
+              ? '将复制当前选中配置的参数作为起点，新建后可继续调整。'
+              : '仅修改显示名称，不影响已保存的参数。'
+          }}
+        </p>
+        <a-input
+          v-model="profileNameInput"
+          placeholder="配置名称（最多 20 字）"
+          :max-length="20"
+          show-word-limit
+          allow-clear
+          @press-enter="confirmProfileModal"
+        />
+      </div>
+    </a-modal>
   </div>
   <div v-else class="flex items-center justify-center h-full">
     <a-spin dot />

@@ -22,6 +22,7 @@
   --color-rose-400: var(--jl-rose-400);
   --color-blue-300: var(--jl-blue-300);
   --color-blue-400: var(--jl-blue-400);
+  --color-sky-400: var(--jl-sky-400);
   --color-orange-400: var(--jl-orange-400);
   --color-red-400: var(--jl-red-400);
   --color-green-400: var(--jl-green-400);
@@ -349,4 +350,146 @@ html:not([data-theme='light']) .arco-notification-content {
 }
 html:not([data-theme='light']) .arco-notification {
   color: var(--color-text-main) !important;
+}
+
+/* ===== 浅色主题下彩色半透明按钮对比度修正 =====
+ * bg-*-500/[0.06] / border-*-500/25 叠在白卡片上几乎等于白底, 禁用态 opacity-40 后文字几乎不可见;
+ * 浅色下统一加强底色/边框浓度并提高禁用态可见度, 让全站各页按钮观感一致 (深色主题保持原样) */
+[data-theme='light'] button:disabled {
+  opacity: 0.55 !important;
+}
+
+[data-theme='light'] [class~="bg-emerald-500/[0.06]"],
+[data-theme='light'] [class~="bg-emerald-500/[0.04]"],
+[data-theme='light'] [class~="bg-emerald-500/10"],
+[data-theme='light'] [class~="!bg-emerald-600/20"],
+[data-theme='light'] [class~="bg-emerald-600/20"] {
+  background-color: rgba(5, 150, 105, 0.12) !important;
+}
+[data-theme='light'] [class~="bg-amber-500/[0.06]"],
+[data-theme='light'] [class~="bg-amber-500/10"] {
+  background-color: rgba(217, 119, 6, 0.12) !important;
+}
+[data-theme='light'] [class~="bg-purple-500/[0.06]"],
+[data-theme='light'] [class~="bg-purple-500/10"],
+[data-theme='light'] [class~="bg-purple-600/10"],
+[data-theme='light'] [class~="!bg-purple-600/10"],
+[data-theme='light'] [class~="bg-purple-600/20"] {
+  background-color: rgba(147, 51, 234, 0.11) !important;
+}
+[data-theme='light'] [class~="bg-sky-500/[0.06]"] {
+  background-color: rgba(3, 105, 161, 0.11) !important;
+}
+[data-theme='light'] [class~="bg-blue-500/10"],
+[data-theme='light'] [class~="bg-blue-600/10"],
+[data-theme='light'] [class~="!bg-blue-600/10"] {
+  background-color: rgba(37, 99, 235, 0.11) !important;
+}
+[data-theme='light'] [class~="bg-rose-500/[0.06]"],
+[data-theme='light'] [class~="bg-rose-500/[0.05]"],
+[data-theme='light'] [class~="bg-rose-500/10"],
+[data-theme='light'] [class~="bg-rose-600/20"] {
+  background-color: rgba(225, 29, 72, 0.1) !important;
+}
+[data-theme='light'] [class~="bg-orange-600/10"],
+[data-theme='light'] [class~="!bg-orange-600/10"] {
+  background-color: rgba(234, 88, 12, 0.11) !important;
+}
+
+[data-theme='light'] [class~="border-emerald-500/25"],
+[data-theme='light'] [class~="border-emerald-500/20"],
+[data-theme='light'] [class~="border-emerald-500/30"] {
+  border-color: rgba(5, 150, 105, 0.36) !important;
+}
+[data-theme='light'] [class~="border-amber-500/25"],
+[data-theme='light'] [class~="border-amber-500/20"],
+[data-theme='light'] [class~="border-amber-500/30"] {
+  border-color: rgba(217, 119, 6, 0.36) !important;
+}
+[data-theme='light'] [class~="border-purple-500/25"],
+[data-theme='light'] [class~="border-purple-500/20"] {
+  border-color: rgba(147, 51, 234, 0.34) !important;
+}
+[data-theme='light'] [class~="border-sky-500/25"] {
+  border-color: rgba(3, 105, 161, 0.34) !important;
+}
+[data-theme='light'] [class~="border-blue-500/25"],
+[data-theme='light'] [class~="border-blue-500/20"] {
+  border-color: rgba(37, 99, 235, 0.34) !important;
+}
+[data-theme='light'] [class~="border-rose-500/25"],
+[data-theme='light'] [class~="border-rose-500/20"],
+[data-theme='light'] [class~="border-rose-500/30"],
+[data-theme='light'] [class~="border-rose-500/40"] {
+  border-color: rgba(225, 29, 72, 0.34) !important;
+}
+[data-theme='light'] [class~="border-orange-500/25"],
+[data-theme='light'] [class~="border-orange-500/20"] {
+  border-color: rgba(234, 88, 12, 0.34) !important;
+}
+
+/* Tailwind v4 preflight 不再给 button 设置手型光标: 全局补上, 悬停有可点击反馈 */
+button:not(:disabled),
+[role='button']:not(:disabled) {
+  cursor: pointer;
+}
+
+/* 电池页彩色操作按钮: 独立类实现明显悬停/按压反馈
+   (浅色主题的 [class~="bg-*-500/[0.06]"] !important 覆盖会压掉 Tailwind hover 变体, 故不复用那些类) */
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--btn) / 0.42);
+  background: rgb(var(--btn) / 0.1);
+  color: rgb(var(--btn));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease,
+    transform 0.12s ease;
+}
+.action-btn:hover:not(:disabled) {
+  background: rgb(var(--btn) / 0.24);
+  border-color: rgb(var(--btn) / 0.95);
+  box-shadow: 0 4px 16px rgb(var(--btn) / 0.3);
+  transform: translateY(-1px);
+}
+.action-btn:active:not(:disabled) {
+  background: rgb(var(--btn) / 0.34);
+  box-shadow: 0 2px 6px rgb(var(--btn) / 0.22);
+  transform: translateY(0) scale(0.95);
+}
+.action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.action-btn--sm {
+  padding: 6px 12px;
+}
+.action-btn--emerald {
+  --btn: 52 211 153;
+}
+.action-btn--amber {
+  --btn: 251 191 36;
+}
+.action-btn--sky {
+  --btn: 56 189 248;
+}
+.action-btn--purple {
+  --btn: 192 132 252;
+}
+[data-theme='light'] .action-btn--emerald {
+  --btn: 5 150 105;
+}
+[data-theme='light'] .action-btn--amber {
+  --btn: 217 119 6;
+}
+[data-theme='light'] .action-btn--sky {
+  --btn: 2 132 199;
+}
+[data-theme='light'] .action-btn--purple {
+  --btn: 147 51 234;
 }

@@ -34,10 +34,10 @@ const historyLength = 20
 const metricCards = [
   { key: 'util', label: 'GPU 使用率', source: gpuUtilization, max: 100, color: '#8A2BE2', unit: '%' },
   { key: 'memUtil', label: '显存使用率', source: gpuMemoryUtilization, max: 100, color: '#3B82F6', unit: '%' },
-  { key: 'coreClock', label: '核心频率', source: gpuCoreClock, divisor: 100, max: 30, color: '#8A2BE2', unit: 'MHz', unitClass: 'text-[9px]' },
+  { key: 'coreClock', label: '核心频率', source: gpuCoreClock, divisor: 100, max: 32, color: '#8A2BE2', unit: 'MHz', unitClass: 'text-[9px]' },
   { key: 'memClock', label: '显存频率', source: gpuMemoryClock, divisor: 100, max: 100, color: '#3B82F6', unit: 'MHz', unitClass: 'text-[9px]' },
   { key: 'temp', label: 'GPU 温度', source: gpuTemp, max: 100, color: '#10B981', unit: '°C' },
-  { key: 'fan', label: '风扇转速', source: gpuFanSpeed, divisor: 100, max: 40, color: '#3B82F6', unit: 'RPM', unitClass: 'text-[9px]' },
+  { key: 'fan', label: '风扇转速', source: gpuFanSpeed, divisor: 100, max: 60, color: '#3B82F6', unit: 'RPM', unitClass: 'text-[9px]' },
 ].map((card) => ({ ...card, ...useRingBuffer(historyLength) }))
 
 let unwatch: (() => void) | null = null
@@ -50,6 +50,7 @@ onMounted(() => {
   )
   unwatch = () => stopWatchers.forEach((fn) => fn())
 
+  initNormalUiFromConfig()
   void fetchGpuRanges()
   void fetchGpuCurve()
 })
@@ -62,6 +63,47 @@ onUnmounted(() => {
 const GPUData = computed(() => configStore.config?.Gpu)
 const coreClockRange = ref({ Min: 0, Max: 500 })
 const memClockRange = ref({ Min: 0, Max: 1500 })
+// 常规设置滑条的本地草稿: 只有点击「应用」才写回 configStore, 避免未应用值被其他页面保存时连带写入
+const gpuClock = ref(0)
+const memClock = ref(0)
+const gpuClockMax = ref(0)
+const memClockMax = ref(0)
+
+function initNormalUiFromConfig() {
+  if (!GPUData.value) return
+  const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v ?? min, min), max)
+  gpuClock.value = clamp(GPUData.value.GpuClock, coreClockRange.value.Min, coreClockRange.value.Max)
+  memClock.value = clamp(GPUData.value.MemoryClock, memClockRange.value.Min, memClockRange.value.Max)
+  // 配置里 0 表示不封顶, 滑条停在范围最右端
+  const storedCoreMax = GPUData.value.GpuClockMax
+  const storedMemMax = GPUData.value.MemoryClockMax
+  gpuClockMax.value = Math.max(
+    storedCoreMax > 0
+      ? clamp(storedCoreMax, coreClockRange.value.Min, coreClockRange.value.Max)
+      : coreClockRange.value.Max,
+    gpuClock.value,
+  )
+  memClockMax.value = Math.max(
+    storedMemMax > 0
+      ? clamp(storedMemMax, memClockRange.value.Min, memClockRange.value.Max)
+      : memClockRange.value.Max,
+    memClock.value,
+  )
+}
+
+// 最低不能高于最高: 任一滑条越界时把另一条推到同值
+watch(gpuClock, (v) => {
+  if (gpuClockMax.value < v) gpuClockMax.value = v
+})
+watch(gpuClockMax, (v) => {
+  if (gpuClock.value > v) gpuClock.value = v
+})
+watch(memClock, (v) => {
+  if (memClockMax.value < v) memClockMax.value = v
+})
+watch(memClockMax, (v) => {
+  if (memClock.value > v) memClock.value = v
+})
 
 async function fetchGpuRanges() {
   try {
@@ -74,21 +116,15 @@ async function fetchGpuRanges() {
       const min = core.Data.Min ?? 0
       const max = core.Data.Max ?? 500
       coreClockRange.value = { Min: min, Max: max }
-      // 这是「最低频率」滑杆, 越界/未设置时应落在下限而不是上限。
-      // 落到上限等于把 GPU 钉死在驱动最高频, 空闲也不降频, 会持续高温高噪。
-      if (GPUData.value && (GPUData.value.GpuClock < min || GPUData.value.GpuClock > max)) {
-        GPUData.value.GpuClock = min
-      }
     }
 
     if (mem.Success && mem.Data) {
       const min = mem.Data.Min ?? 0
       const max = mem.Data.Max ?? 1500
       memClockRange.value = { Min: min, Max: max }
-      if (GPUData.value && (GPUData.value.MemoryClock < min || GPUData.value.MemoryClock > max)) {
-        GPUData.value.MemoryClock = min
-      }
     }
+    // 范围就绪后再把配置值夹到合法区间 (只改草稿, 不污染已保存配置)
+    initNormalUiFromConfig()
   } catch (err) {
     console.error('Failed to fetch GPU ranges', err)
   }
@@ -122,7 +158,7 @@ function initCurveUiFromConfig() {
   )
 }
 
-async function fetchGpuCurve() {
+async function refreshCurveState(initUi: boolean) {
   try {
     const caps = await NvidiaGpu.GetGpuCurveCapabilities()
     if (caps.Success && caps.Data) curveCaps.value = caps.Data
@@ -130,10 +166,19 @@ async function fetchGpuCurve() {
     const status = await NvidiaGpu.GetGpuCurveStatus().catch(() => null)
     if (status?.Success && status.Data) curveStatus.value = status.Data
 
-    initCurveUiFromConfig()
+    if (initUi) initCurveUiFromConfig()
   } catch (err) {
     console.error('Failed to fetch GPU curve state', err)
   }
+}
+
+// 拉取曲线能力 + 驱动锁频读数, 并把已保存配置映射回控件
+const fetchGpuCurve = () => refreshCurveState(true)
+
+/** 切换常规/高级标签: 进入高级时刷新驱动锁频读数, 但不覆盖未应用的偏移草稿 */
+function switchTab(advanced: boolean) {
+  showAdvanced.value = advanced
+  if (advanced) void refreshCurveState(false)
 }
 
 /**
@@ -169,26 +214,48 @@ async function runAndSave(
   }
 }
 
-// 常规设置: 只应用 GPU/显存最低频率限制, 不动高级超频
+// 常规设置: 只应用 GPU/显存频率范围(下限+封顶上限), 不动高级超频
 async function handleApplyNormal() {
   const gpu = GPUData.value
   if (!gpu) return
+  const coreClock = gpuClock.value
+  const memoryClock = memClock.value
+  // 滑条在最右端时按驱动上限写入并记为 0(不封顶), 换驱动/上限变化后仍自动跟随
+  const coreMax = gpuClockMax.value >= coreClockRange.value.Max ? 0 : gpuClockMax.value
+  const memMax = memClockMax.value >= memClockRange.value.Max ? 0 : memClockMax.value
+  const coreMaxApplied = coreMax === 0 ? coreClockRange.value.Max : coreMax
+  const memMaxApplied = memMax === 0 ? memClockRange.value.Max : memMax
+  if (coreMaxApplied < coreClock) {
+    Message.error('GPU 最高频率不能低于最低频率')
+    return
+  }
+  if (memMaxApplied < memoryClock) {
+    Message.error('显存最高频率不能低于最低频率')
+    return
+  }
   await runAndSave(loading, async () => {
-    const clockRes = await NvidiaGpu.LockGpuClock(gpu.GpuClock)
+    const clockRes = await NvidiaGpu.LockGpuClockRange(coreClock, coreMaxApplied)
     if (!clockRes.Success) {
-      Message.error(clockRes.Message || 'GPU 最低频率限制失败')
+      Message.error(clockRes.Message || 'GPU 频率范围锁定失败')
       return false
     }
-    const memClockRes = await NvidiaGpu.LockMemoryClock(gpu.MemoryClock)
+    const memClockRes = await NvidiaGpu.LockMemoryClockRange(memoryClock, memMaxApplied)
     if (!memClockRes.Success) {
-      Message.error(memClockRes.Message || '显存最低频率限制失败')
+      Message.error(memClockRes.Message || '显存频率范围锁定失败')
       return false
     }
-    return '常规设置已应用并保存'
+    // 只有驱动写入成功后才把草稿写回配置
+    gpu.GpuClock = coreClock
+    gpu.MemoryClock = memoryClock
+    gpu.GpuClockMax = coreMax
+    gpu.MemoryClockMax = memMax
+    return coreMax === 0 && memMax === 0
+      ? '常规设置已应用并保存（不封顶）'
+      : `常规设置已应用并保存（GPU ${coreClock}-${coreMaxApplied} MHz / 显存 ${memoryClock}-${memMaxApplied} MHz）`
   }, 'success', '常规设置已应用并保存', '设置保存失败', '应用失败，请检查显卡驱动及桥接服务')
 }
 
-// 常规设置: 只解除频率限制并重置滑条, 不动高级超频
+// 常规设置: 解除频率限制并重置滑条, 不动高级超频
 async function handleResetNormal() {
   await runAndSave(loading, async () => {
     const clockRes = await NvidiaGpu.ResetGpuClock()
@@ -201,10 +268,16 @@ async function handleResetNormal() {
       Message.error(memClockRes.Message || '显存频率重置失败')
       return false
     }
+    // 重置回"不额外抬升下限、不封顶", 即基础频率 + 驱动上限
+    gpuClock.value = coreClockRange.value.Min
+    memClock.value = memClockRange.value.Min
+    gpuClockMax.value = coreClockRange.value.Max
+    memClockMax.value = memClockRange.value.Max
     if (GPUData.value) {
-      // 重置回"不额外抬升下限", 即基础频率; 设成上限会把 GPU 钉在最高频
       GPUData.value.GpuClock = coreClockRange.value.Min
       GPUData.value.MemoryClock = memClockRange.value.Min
+      GPUData.value.GpuClockMax = 0
+      GPUData.value.MemoryClockMax = 0
     }
     return '常规设置已恢复默认'
   }, 'info', '常规设置已恢复默认', '重置值保存失败', '重置失败，请检查显卡驱动及桥接服务')
@@ -241,7 +314,20 @@ async function handleResetCurve() {
       GPUData.value.MemoryClockOffsetMhz = 0
     }
     return '高级超频已重置为默认'
-  }, 'info', '高级超频已重置为默认', '重置值保存失败', '重置失败，请检查显卡驱动及桥接服务')
+  }, 'info', '高级超频已重置为默认', '重置值保存失败', '重置失败，请检查显卡驱动及桥接服务', fetchGpuCurve)
+}
+
+// 取消修改: 从后端重新加载已保存配置, 丢弃所有未应用草稿
+async function handleCancel() {
+  try {
+    await configStore.fetchConfig(true)
+    initNormalUiFromConfig()
+    initCurveUiFromConfig()
+    await refreshCurveState(false)
+    Message.info('已取消修改')
+  } catch {
+    Message.error('重新加载配置失败')
+  }
 }
 
 // --- 名词解释 ---
@@ -327,7 +413,7 @@ const glossary = [
                 ? 'bg-gradient-to-r from-purple-700 to-indigo-600 text-white border-transparent shadow-[0_0_12px_rgba(138,43,226,0.25)]'
                 : 'bg-ink/[0.02] text-gray-400 border-ink/10 hover:text-ink hover:border-ink/20',
             ]"
-            @click="showAdvanced = false"
+            @click="switchTab(false)"
           >
             常规设置
           </button>
@@ -338,7 +424,7 @@ const glossary = [
                 ? 'bg-gradient-to-r from-purple-700 to-indigo-600 text-white border-transparent shadow-[0_0_12px_rgba(138,43,226,0.25)]'
                 : 'bg-ink/[0.02] text-gray-400 border-ink/10 hover:text-ink hover:border-ink/20',
             ]"
-            @click="showAdvanced = true"
+            @click="switchTab(true)"
           >
             高级超频
           </button>
@@ -361,7 +447,7 @@ const glossary = [
                   >
                 </span>
                 <EditableValue
-                  v-model="GPUData.GpuClock"
+                  v-model="gpuClock"
                   :max="coreClockRange.Max"
                   :min="coreClockRange.Min"
                   class="text-purple-400 font-medium font-mono"
@@ -369,7 +455,38 @@ const glossary = [
                 />
               </div>
               <a-slider
-                v-model="GPUData.GpuClock"
+                v-model="gpuClock"
+                :min="coreClockRange.Min"
+                :max="coreClockRange.Max"
+                class="w-full"
+              />
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex justify-between items-center text-xs">
+                <span class="text-gray-300 flex items-center gap-1"
+                  >GPU 最高频率
+                  <span
+                    class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                    title="限制 GPU 最高频率（封顶）：调低可降温、省电，设到最右端为不封顶（跟随驱动上限）"
+                    >ⓘ</span
+                  >
+                  <span
+                    v-if="gpuClockMax >= coreClockRange.Max"
+                    class="text-[10px] text-gray-500 font-normal"
+                    >不封顶</span
+                  >
+                </span>
+                <EditableValue
+                  v-model="gpuClockMax"
+                  :max="coreClockRange.Max"
+                  :min="coreClockRange.Min"
+                  class="text-purple-400 font-medium font-mono"
+                  unit="MHz"
+                />
+              </div>
+              <a-slider
+                v-model="gpuClockMax"
                 :min="coreClockRange.Min"
                 :max="coreClockRange.Max"
                 class="w-full"
@@ -387,7 +504,7 @@ const glossary = [
                   ></span
                 >
                 <EditableValue
-                  v-model="GPUData.MemoryClock"
+                  v-model="memClock"
                   :max="memClockRange.Max"
                   :min="memClockRange.Min"
                   class="text-purple-400 font-medium font-mono"
@@ -395,7 +512,38 @@ const glossary = [
                 />
               </div>
               <a-slider
-                v-model="GPUData.MemoryClock"
+                v-model="memClock"
+                :min="memClockRange.Min"
+                :max="memClockRange.Max"
+                class="w-full"
+              />
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex justify-between items-center text-xs">
+                <span class="text-gray-300 flex items-center gap-1"
+                  >显存最高频率
+                  <span
+                    class="text-gray-500 cursor-pointer text-[10px] hover:text-gray-300"
+                    title="限制显存最高频率（封顶）：调低可降温、省电，设到最右端为不封顶（跟随驱动上限）"
+                    >ⓘ</span
+                  >
+                  <span
+                    v-if="memClockMax >= memClockRange.Max"
+                    class="text-[10px] text-gray-500 font-normal"
+                    >不封顶</span
+                  >
+                </span>
+                <EditableValue
+                  v-model="memClockMax"
+                  :max="memClockRange.Max"
+                  :min="memClockRange.Min"
+                  class="text-purple-400 font-medium font-mono"
+                  unit="MHz"
+                />
+              </div>
+              <a-slider
+                v-model="memClockMax"
                 :min="memClockRange.Min"
                 :max="memClockRange.Max"
                 class="w-full"
@@ -412,13 +560,21 @@ const glossary = [
             >
               重置
             </button>
-            <button
-              :disabled="loading"
-              class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition shadow-[0_0_15px_rgba(138,43,226,0.3)]"
-              @click="handleApplyNormal"
-            >
-              {{ loading ? '应用中...' : '应用' }}
-            </button>
+            <div class="flex gap-3">
+              <button
+                class="text-xs text-gray-400 hover:text-ink border border-ink/5 bg-transparent hover:bg-ink/[0.03] px-5 py-2 rounded-lg transition-colors"
+                @click="handleCancel"
+              >
+                取消
+              </button>
+              <button
+                :disabled="loading"
+                class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition shadow-[0_0_15px_rgba(138,43,226,0.3)]"
+                @click="handleApplyNormal"
+              >
+                {{ loading ? '应用中...' : '应用' }}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -518,13 +674,21 @@ const glossary = [
             >
               重置
             </button>
-            <button
-              :disabled="curveApplying"
-              class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition shadow-[0_0_15px_rgba(138,43,226,0.3)]"
-              @click="handleApplyCurve"
-            >
-              {{ curveApplying ? '应用中...' : '应用' }}
-            </button>
+            <div class="flex gap-3">
+              <button
+                class="text-xs text-gray-400 hover:text-ink border border-ink/5 bg-transparent hover:bg-ink/[0.03] px-5 py-2 rounded-lg transition-colors"
+                @click="handleCancel"
+              >
+                取消
+              </button>
+              <button
+                :disabled="curveApplying"
+                class="text-xs font-medium text-white bg-gradient-to-r from-purple-700 to-indigo-600 hover:from-purple-600 hover:to-indigo-500 disabled:opacity-50 px-6 py-2 rounded-lg transition shadow-[0_0_15px_rgba(138,43,226,0.3)]"
+                @click="handleApplyCurve"
+              >
+                {{ curveApplying ? '应用中...' : '应用' }}
+              </button>
+            </div>
           </div>
         </div>
       </div>

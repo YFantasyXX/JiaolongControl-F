@@ -10,6 +10,9 @@ public class JiaoLongConfig
     public GpuSection Gpu { get; set; } = new();
     public FanSection Fan { get; set; } = new();
     public BatterySection Battery { get; set; } = new();
+    public SceneSection Scenes { get; set; } = new();
+    public PowerLinkSection PowerLink { get; set; } = new();
+    public TelemetrySection Telemetry { get; set; } = new();
     public SmuSection Smu { get; set; } = new();
     public OsdSection Osd { get; set; } = new();
 }
@@ -55,38 +58,55 @@ public class AppSection
 
 public class CpuSection
 {
-    [ConfigComment("当前选中档位: default / performance / saving / custom")]
+    [ConfigComment("当前选中档位 Id (default / performance / saving 或自定义档位 Id)")]
     public string CpuProfile { get; set; } = "default";
 
-    [ConfigComment("默认档位参数")]
-    public CpuProfileData Default { get; set; } = new()
-    {
-        CpuLongPower = 45, CpuShortPower = 65, CpuTempWall = 90, CpuMaxFrequency = 4400
-    };
-
-    [ConfigComment("高性能档位参数")]
-    public CpuProfileData Performance { get; set; } = new()
-    {
-        CpuLongPower = 65, CpuShortPower = 90, CpuTempWall = 95, CpuMaxFrequency = 4700
-    };
-
-    [ConfigComment("节能档位参数")]
-    public CpuProfileData Saving { get; set; } = new()
-    {
-        CpuLongPower = 30, CpuShortPower = 45, CpuTempWall = 85, CpuMaxFrequency = 3800
-    };
-
-    [ConfigComment("自定义档位参数")]
-    public CpuProfileData Custom { get; set; } = new();
+    [ConfigComment("CPU 档位列表 (可新增/改名/删除; 内置 default/performance/saving 受保护)")]
+    public List<CpuProfileEntry> Profiles { get; set; } = CreateDefaultProfiles();
 
     [YamlIgnore]
-    public CpuProfileData Active => CpuProfile switch
+    public CpuProfileEntry Active
     {
-        "performance" => Performance,
-        "saving" => Saving,
-        "custom" => Custom,
-        _ => Default
+        get
+        {
+            if (Profiles == null || Profiles.Count == 0)
+                Profiles = CreateDefaultProfiles();
+            return Profiles.FirstOrDefault(p => p.Id == CpuProfile) ?? Profiles[0];
+        }
+    }
+
+    public static List<CpuProfileEntry> CreateDefaultProfiles() => new()
+    {
+        new CpuProfileEntry
+        {
+            Id = "default", Name = "默认配置",
+            CpuLongPower = 45, CpuShortPower = 65, CpuTempWall = 90, CpuMaxFrequency = 4400
+        },
+        new CpuProfileEntry
+        {
+            Id = "performance", Name = "高性能模式",
+            CpuLongPower = 65, CpuShortPower = 90, CpuTempWall = 95, CpuMaxFrequency = 4700
+        },
+        new CpuProfileEntry
+        {
+            Id = "saving", Name = "节能模式",
+            CpuLongPower = 30, CpuShortPower = 45, CpuTempWall = 85, CpuMaxFrequency = 3800
+        },
+        new CpuProfileEntry
+        {
+            Id = "custom", Name = "自定义配置",
+            CpuLongPower = 45, CpuShortPower = 55, CpuTempWall = 95, CpuMaxFrequency = 4800
+        },
     };
+}
+
+public class CpuProfileEntry : CpuProfileData
+{
+    [ConfigComment("档位唯一标识")]
+    public string Id { get; set; } = "";
+
+    [ConfigComment("档位显示名称")]
+    public string Name { get; set; } = "";
 }
 
 public class CpuProfileData
@@ -118,6 +138,12 @@ public class GpuSection
 
     [ConfigComment("GPU显存频率 (MHz)")]
     public int MemoryClock { get; set; } = 100;
+
+    [ConfigComment("GPU核心最高频率封顶 (MHz, 0=不封顶)")]
+    public int GpuClockMax { get; set; }
+
+    [ConfigComment("显存最高频率封顶 (MHz, 0=不封顶)")]
+    public int MemoryClockMax { get; set; }
 
     [ConfigComment("GPU核心频率偏移 (MHz, 负值为降压)")]
     public int CoreClockOffsetMhz { get; set; }
@@ -230,8 +256,92 @@ public class BatterySection
     [ConfigRange(2, 100)]
     public int High { get; set; } = 80;
 
-    [ConfigComment("允许高电量 (≥ 上限) 时启用阈值: 固件初始化可能先停充甚至放电, 默认关闭")]
+    [ConfigComment("允许高电量 (≥ 上限) 时写入阈值: 固件只停充、不主动放电; 默认关闭")]
     public bool AllowInitialDischarge { get; set; }
+
+    [ConfigComment("阈值守护: 定时回读 EC, 阈值被重启/官方控制台重置时自动按 Low/High 重新启用 (需 AllowWrite)")]
+    public bool GuardEnabled { get; set; }
+}
+
+/// <summary>场景一键切换: 打包 CPU 档位 + GPU 频率封顶 + 风扇方案。</summary>
+public class SceneSection
+{
+    [ConfigComment("当前场景名 (空=未使用场景)")]
+    public string ActiveScene { get; set; } = "";
+
+    [ConfigComment("场景列表 (名称唯一; CpuProfileId 指向 Cpu.Profiles 的 Id; GPU 0=不封顶)")]
+    public List<SceneProfile> Scenes { get; set; } = CreateDefaultScenes();
+
+    public static List<SceneProfile> CreateDefaultScenes() => new()
+    {
+        new SceneProfile { Name = "游戏", CpuProfileId = "performance", GpuClockMax = 0, MemoryClockMax = 0, FanProfile = "" },
+        new SceneProfile { Name = "均衡", CpuProfileId = "default", GpuClockMax = 0, MemoryClockMax = 0, FanProfile = "" },
+        new SceneProfile { Name = "省电", CpuProfileId = "saving", GpuClockMax = 1800, MemoryClockMax = 0, FanProfile = "" },
+    };
+}
+
+public class SceneProfile
+{
+    [ConfigComment("场景名称")]
+    public string Name { get; set; } = "";
+
+    [ConfigComment("应用的 CPU 档位 Id (Cpu.Profiles 中不存在时保持当前)")]
+    public string CpuProfileId { get; set; } = "default";
+
+    [ConfigComment("GPU 核心最高频率封顶 (MHz, 0=不封顶)")]
+    public int GpuClockMax { get; set; }
+
+    [ConfigComment("显存最高频率封顶 (MHz, 0=不封顶)")]
+    public int MemoryClockMax { get; set; }
+
+    [ConfigComment("风扇方案名 (空=不切换)")]
+    public string FanProfile { get; set; } = "";
+}
+
+/// <summary>电源状态联动: 插电/电池时自动切换 CPU 档位、GPU 封顶、风扇方案。</summary>
+public class PowerLinkSection
+{
+    [ConfigComment("启用电源状态联动 (默认关闭)")]
+    public bool Enabled { get; set; }
+
+    [ConfigComment("接通电源时应用的 CPU 档位 Id (空=不切换)")]
+    public string AcCpuProfileId { get; set; } = "";
+
+    [ConfigComment("使用电池时应用的 CPU 档位 Id (空=不切换)")]
+    public string BatteryCpuProfileId { get; set; } = "saving";
+
+    [ConfigComment("接通电源时 GPU 核心上限 (0=不封顶)")]
+    public int AcGpuClockMax { get; set; }
+
+    [ConfigComment("使用电池时 GPU 核心上限 (0=不封顶)")]
+    public int BatteryGpuClockMax { get; set; }
+
+    [ConfigComment("接通电源时显存上限 (0=不封顶)")]
+    public int AcMemoryClockMax { get; set; }
+
+    [ConfigComment("使用电池时显存上限 (0=不封顶)")]
+    public int BatteryMemoryClockMax { get; set; }
+
+    [ConfigComment("接通电源时风扇方案名 (空=不切换)")]
+    public string AcFanProfile { get; set; } = "";
+
+    [ConfigComment("使用电池时风扇方案名 (空=不切换)")]
+    public string BatteryFanProfile { get; set; } = "";
+}
+
+/// <summary>遥测记录: 后台定时采样 CPU/GPU/风扇/电池, 供传感器页展示与 CSV 导出。</summary>
+public class TelemetrySection
+{
+    [ConfigComment("启用后台遥测记录 (内存环形缓冲, 不写磁盘)")]
+    public bool Enabled { get; set; } = true;
+
+    [ConfigComment("采样间隔 (ms)")]
+    [ConfigRange(1000, 10000)]
+    public int IntervalMs { get; set; } = 2000;
+
+    [ConfigComment("最多保留采样点数 (2s 一点约 2 小时)")]
+    [ConfigRange(100, 7200)]
+    public int Capacity { get; set; } = 3600;
 }
 
 public class FanAutoSwitchSection

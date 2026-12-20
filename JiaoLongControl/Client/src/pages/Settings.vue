@@ -8,6 +8,7 @@ import BootAutoStart from './Settings/components/BootAutoStart.vue'
 import ThrmLinkSetting from './Settings/components/ThrmLinkSetting.vue'
 import ConfigBackupSetting from './Settings/components/ConfigBackupSetting.vue'
 import AutoSwitchSetting from './Settings/components/AutoSwitchSetting.vue'
+import PowerLinkSetting from './Settings/components/PowerLinkSetting.vue'
 import DiagnosticsSetting from './Settings/components/DiagnosticsSetting.vue'
 import {useConfigStore} from '@/stores/config'
 import {Update} from '@/utils/bridge'
@@ -131,6 +132,7 @@ const visibleCards = computed(() => {
 
       <!-- 自动切换风扇方案 / 配置备份恢复 / 诊断 -->
       <AutoSwitchSetting key="autoswitch" />
+      <PowerLinkSetting key="powerlink" />
       <ConfigBackupSetting key="backup" />
       <DiagnosticsSetting key="diagnostics" />
 

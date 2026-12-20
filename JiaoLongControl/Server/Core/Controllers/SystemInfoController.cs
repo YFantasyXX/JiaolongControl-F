@@ -231,13 +231,18 @@ namespace JiaoLongControl.Server.Core.Controllers
             try
             {
                 var ms = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
-                ulong memTotal = 0, memUsed = 0;
-                uint memPercent = 0;
+                ulong memTotal = 0, memUsed = 0, memAvailable = 0;
+                ulong pageTotal = 0, pageUsed = 0;
+                uint memPercent = 0, pagePercent = 0;
                 if (GlobalMemoryStatusEx(ref ms))
                 {
                     memTotal = ms.TotalPhys;
+                    memAvailable = ms.AvailPhys;
                     memUsed = ms.TotalPhys > ms.AvailPhys ? ms.TotalPhys - ms.AvailPhys : 0;
                     memPercent = ms.MemoryLoadPercent;
+                    pageTotal = ms.TotalPageFile;
+                    pageUsed = ms.TotalPageFile > ms.AvailPageFile ? ms.TotalPageFile - ms.AvailPageFile : 0;
+                    pagePercent = pageTotal > 0 ? (uint)Math.Round(100.0 * pageUsed / pageTotal) : 0;
                 }
 
                 var disks = new List<object>();
@@ -277,7 +282,11 @@ namespace JiaoLongControl.Server.Core.Controllers
                     {
                         TotalBytes = memTotal,
                         UsedBytes = memUsed,
+                        AvailableBytes = memAvailable,
                         Percent = (int)memPercent,
+                        PageFileTotalBytes = pageTotal,
+                        PageFileUsedBytes = pageUsed,
+                        PageFilePercent = (int)pagePercent,
                     },
                     Disks = disks,
                 });

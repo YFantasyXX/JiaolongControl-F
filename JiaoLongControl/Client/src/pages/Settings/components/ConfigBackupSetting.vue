@@ -2,8 +2,46 @@
 import {onMounted, ref} from 'vue'
 import {Message, Modal} from '@arco-design/web-vue'
 import SettingCardComponent from '@/components/common/SettingCardComponent.vue'
-import {Maintenance} from '@/utils/bridge'
+import {Maintenance, Config} from '@/utils/bridge'
+import {useConfigStore} from '@/stores/config'
 import type {BackupItemType} from '@/types/config'
+
+const configStore = useConfigStore()
+const exporting = ref(false)
+const importing = ref(false)
+
+async function exportConfig() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const res = await Config.ExportConfig()
+    if (res.Success) Message.success(res.Message || `已导出：${res.Data ?? ''}`)
+    else if (res.Message && res.Message !== '已取消导出') Message.warning(res.Message)
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '导出配置失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function importConfig() {
+  if (importing.value) return
+  importing.value = true
+  try {
+    const res = await Config.ImportConfig()
+    if (res.Success) {
+      await configStore.refresh()
+      Message.success(res.Message || '配置已导入')
+      await refreshList()
+    } else if (res.Message && res.Message !== '已取消导入') {
+      Message.warning(res.Message)
+    }
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '导入配置失败')
+  } finally {
+    importing.value = false
+  }
+}
 
 /**
  * 配置与学习数据备份/恢复：
@@ -96,6 +134,22 @@ onMounted(() => {
         </span>
         <span v-else class="text-[10px] text-gray-500">暂无备份</span>
         <button
+          :disabled="exporting || importing"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-300 border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.06] disabled:opacity-50 transition"
+          title="导出整套配置为 JSON 文件（可备份到网盘或分享）"
+          @click="exportConfig"
+        >
+          {{ exporting ? '导出中…' : '导出配置' }}
+        </button>
+        <button
+          :disabled="importing || exporting"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-300 border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.06] disabled:opacity-50 transition"
+          title="从 JSON 文件导入整套配置，将覆盖当前配置"
+          @click="importConfig"
+        >
+          {{ importing ? '导入中…' : '导入配置' }}
+        </button>
+        <button
           :disabled="loading"
           class="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-300 border border-ink/10 hover:border-ink/25 bg-ink/[0.02] hover:bg-ink/[0.06] disabled:opacity-50 transition"
           @click="createBackup"
@@ -104,7 +158,7 @@ onMounted(() => {
         </button>
         <button
           :disabled="restoring || backups.length === 0"
-          class="px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-400 border border-amber-500/25 hover:border-amber-400/50 bg-amber-500/[0.06] disabled:opacity-40 transition"
+          class="action-btn action-btn--sm action-btn--amber"
           @click="askRestore"
         >
           {{ restoring ? '恢复中…' : '恢复备份' }}

@@ -87,6 +87,7 @@ async function handleRemoveFanClick() {
     Message.error('操作失败，请检查桥接服务')
   }
 }
+
 </script>
 
 <template>

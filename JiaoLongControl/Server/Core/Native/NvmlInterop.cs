@@ -50,6 +50,38 @@ internal static class NvmlInterop
     private static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetPowerManagementLimit(IntPtr device, out uint milliwatts);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetFanSpeed(IntPtr device, out uint percent);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetPerformanceState(IntPtr device, out int pState);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong reasons);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetCurrPcieLinkGeneration(IntPtr device, out uint gen);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetCurrPcieLinkWidth(IntPtr device, out uint width);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetMemoryInfo(IntPtr device, out NvmlMemory memory);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetTemperature(IntPtr device, int sensorType, out uint temp);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NvmlMemory
+    {
+        public ulong Total;
+        public ulong Free;
+        public ulong Used;
+    }
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr nvmlErrorString(int result);
 
     // --- 生命周期 ---
@@ -163,6 +195,82 @@ internal static class NvmlInterop
         var device = GetDevice(gpuIndex);
         Check(nvmlDeviceGetPowerUsage(device, out uint milliwatts), "nvmlDeviceGetPowerUsage");
         return milliwatts / 1000.0;
+    }
+
+    /// <summary>驱动当前生效的功耗上限 (W, nvmlDeviceGetPowerManagementLimit)。</summary>
+    public static double GetGpuPowerLimitWatts(int gpuIndex)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetPowerManagementLimit(device, out uint milliwatts), "nvmlDeviceGetPowerManagementLimit");
+        return milliwatts / 1000.0;
+    }
+
+    /// <summary>显卡风扇转速百分比 (0~100, nvmlDeviceGetFanSpeed)。</summary>
+    public static int GetGpuFanPercent(int gpuIndex)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetFanSpeed(device, out uint percent), "nvmlDeviceGetFanSpeed");
+        return (int)percent;
+    }
+
+    /// <summary>性能状态 P-State (0=P0 最高性能, 越大越省电; 常见 0/2/5/8)。</summary>
+    public static int GetGpuPerformanceState(int gpuIndex)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetPerformanceState(device, out int state), "nvmlDeviceGetPerformanceState");
+        return state;
+    }
+
+    /// <summary>当前降频/节流原因位掩码, 已翻译为中文原因列表; 无节流返回 “无”。</summary>
+    public static string GetGpuThrottleReasons(int gpuIndex)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetCurrentClocksThrottleReasons(device, out ulong bits),
+            "nvmlDeviceGetCurrentClocksThrottleReasons");
+        if (bits == 0) return "无";
+        var reasons = new List<string>();
+        if ((bits & 0x1) != 0) reasons.Add("空闲");
+        if ((bits & 0x2) != 0) reasons.Add("应用时钟设置");
+        if ((bits & 0x4) != 0) reasons.Add("功耗墙");
+        if ((bits & 0x8) != 0) reasons.Add("硬件降频");
+        if ((bits & 0x10) != 0) reasons.Add("同步加速");
+        if ((bits & 0x20) != 0) reasons.Add("温度墙");
+        if ((bits & 0x40) != 0) reasons.Add("硬件温度墙");
+        if ((bits & 0x80) != 0) reasons.Add("功耗制动");
+        if ((bits & 0x100) != 0) reasons.Add("显示时钟限制");
+        return reasons.Count > 0 ? string.Join(" / ", reasons) : $"0x{bits:X}";
+    }
+
+    /// <summary>当前 PCIe 链路代际与位宽 (如 Gen4 x8)。</summary>
+    public static (int Gen, int Width) GetGpuPcieLink(int gpuIndex)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetCurrPcieLinkGeneration(device, out uint gen), "nvmlDeviceGetCurrPcieLinkGeneration");
+        Check(nvmlDeviceGetCurrPcieLinkWidth(device, out uint width), "nvmlDeviceGetCurrPcieLinkWidth");
+        return ((int)gen, (int)width);
+    }
+
+    /// <summary>显存占用 (MB), 来自 nvmlDeviceGetMemoryInfo。</summary>
+    public static (double TotalMb, double UsedMb, double FreeMb) GetGpuMemoryInfo(int gpuIndex)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetMemoryInfo(device, out NvmlMemory memory), "nvmlDeviceGetMemoryInfo");
+        const double mb = 1024.0 * 1024.0;
+        return (memory.Total / mb, memory.Used / mb, memory.Free / mb);
+    }
+
+    /// <summary>驱动温度读数 (°C)。sensorType: 0=GPU 核心。</summary>
+    public static int GetGpuTemperatureC(int gpuIndex, int sensorType = 0)
+    {
+        var device = GetDevice(gpuIndex);
+        Check(nvmlDeviceGetTemperature(device, sensorType, out uint temp), "nvmlDeviceGetTemperature");
+        return (int)temp;
+    }
+
+    /// <summary>驱动允许的最大显存频率 (MHz, clockType=2)。</summary>
+    public static int GetMaxMemClockMhz(int gpuIndex)
+    {
+        return (int)GetMaxClock(gpuIndex, NvmlClockMem);
     }
 
     // --- 内部工具 ---

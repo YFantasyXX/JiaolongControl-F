@@ -18,12 +18,28 @@ import GPU_Page from '@/pages/GPU.vue'
 import RyzenSmu_Page from '@/pages/RyzenSmu.vue'
 import FanCurveEditor from '@/pages/FanCurveEditor.vue'
 import Osd_Page from '@/pages/Osd.vue'
+import Sensors_Page from '@/pages/Sensors.vue'
 import General_Page from '@/pages/General.vue'
 import Battery_Page from '@/pages/Battery.vue'
 import BatteryIcon from '@/assets/icon/Battery.png'
 
 const PAGE_STORAGE_KEY = 'jl-ui-page'
 const HIDDEN_NAV_KEY = 'jl-hidden-nav'
+/** 侧边栏固定显示顺序（按标题匹配，num 稳定不变；隐藏栏目/页面记忆仍按 num 存） */
+const NAV_FIXED_ORDER = [
+  '主页',
+  '传感器',
+  '中央处理器',
+  '图形处理器',
+  'Ryzen SMU',
+  '电池',
+  '风扇',
+  '风扇曲线',
+  '键盘',
+  'OSD',
+  '常规设置',
+  '系统设置',
+]
 
 /** 隐藏的导航项 (num 列表)。用户在「常规设置 → 界面栏目」里自由开关, 关掉的栏目不再出现在侧边栏 */
 function loadHiddenNav(): number[] {
@@ -57,6 +73,18 @@ const useStore = defineStore('store', {
       HiddenNav: hidden,
     }
   },
+
+  getters: {
+    /** 固定顺序排列的全部栏目 (未知/新增项按默认顺序补在后面) */
+    navItems() {
+      const rank = (title: string) => {
+        const i = NAV_FIXED_ORDER.indexOf(title)
+        return i < 0 ? NAV_FIXED_ORDER.length + 1 : i
+      }
+      return [...HomeCardType].sort((a, b) => rank(a.title) - rank(b.title))
+    },
+  },
+
   actions: {
     setPage(page: number) {
       this.SwitchPages = page
@@ -94,7 +122,9 @@ export const HomeCardType = [
   { title: '键盘', icon: Keyboard, page: Keyboard_Page },
   { title: 'OSD', icon: OSD, page: Osd_Page },
   { title: '常规设置', icon: Settings2, page: General_Page },
-  { title: '设置', icon: Settings, page: Settings_Page },
+  { title: '系统设置', icon: Settings, page: Settings_Page },
+  // 新栏目追加在末尾, 保持旧版 localStorage 里记的页面序号不偏移
+  { title: '传感器', icon: OSD, page: Sensors_Page },
 ].map((item, index) => ({
   ...item,
   num: index + 1,
@@ -102,6 +132,6 @@ export const HomeCardType = [
 
 /** 「系统设置」页在侧边栏底部, 需按标题定位 (不依赖固定序号) */
 export const SETTINGS_PAGE_NUM =
-  HomeCardType.find((item) => item.title === '设置')?.num ?? HomeCardType.length
+  HomeCardType.find((item) => item.title === '系统设置')?.num ?? HomeCardType.length
 
 export default useStore

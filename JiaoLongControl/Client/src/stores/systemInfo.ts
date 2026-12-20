@@ -7,10 +7,11 @@ let systemInfoTimed = false
 let systemInfoInflight: Promise<void> | null = null
 
 export interface CpuStatsInfo {
-  FrequencyMhz: number
-  Voltage: number
-  Usage: number
-  Temperature: number
+  /** 读取失败时为 null (界面显示 --), 不再用 0 冒充有效读数 */
+  FrequencyMhz: number | null
+  Voltage: number | null
+  Usage: number | null
+  Temperature: number | null
 }
 
 /** GPU 实时监控数据: 名称类为字符串, 读数类直接存数值 (失败置 0) */
@@ -111,10 +112,10 @@ export const useSystemInfoStore = defineStore('systemInfo', {
         ])
 
         this.cpuStats = {
-          FrequencyMhz: cpuFreq.Success ? cpuFreq.Data : 0,
-          Voltage: cpuVolt.Success ? cpuVolt.Data : 0,
-          Usage: cpuUsage.Success ? cpuUsage.Data : 0,
-          Temperature: cpuTemp.Success ? cpuTemp.Data : 0,
+          FrequencyMhz: cpuFreq.Success ? cpuFreq.Data : null,
+          Voltage: cpuVolt.Success ? cpuVolt.Data : null,
+          Usage: cpuUsage.Success ? cpuUsage.Data : null,
+          Temperature: cpuTemp.Success ? cpuTemp.Data : null,
         }
         this.cpuTemp = cpuTemp.Success ? cpuTemp.Data : 0
 

@@ -3,16 +3,19 @@ import {computed, onMounted} from 'vue'
 import {Message} from '@arco-design/web-vue'
 import {type CommandResult, Osd} from '@/utils/bridge'
 import {useLocksStore} from '@/stores/locks'
-import useStore, {HomeCardType} from '@/stores'
+import useStore from '@/stores'
 import SettingToggle from '@/components/common/SettingToggle.vue'
 import LogoLight from './Settings/components/LogoLight.vue'
 import GPUDirectConnection from './Settings/components/GPUDirectConnection.vue'
 
-// ===== 界面栏目: 自由隐藏侧边栏里用不上的入口 =====
-// 主页 / 常规设置(本页) / 系统设置 不提供开关 —— 关掉它们会把自己锁在外面
+// ===== 界面栏目: 只开关显示, 顺序固定不可调 =====
+// 主页 / 常规设置(本页) / 系统设置 为固定入口, 不可关闭, 不列在列表里
 const navStore = useStore()
-const FIXED_NAV_TITLES = new Set(['主页', '常规设置', '设置'])
-const navColumns = computed(() => HomeCardType.filter((item) => !FIXED_NAV_TITLES.has(item.title)))
+const FIXED_NAV_TITLES = new Set(['主页', '常规设置', '系统设置'])
+/** 可调整的栏目 (排除固定入口, 顺序固定) */
+const adjustableNavItems = computed(() =>
+  navStore.navItems.filter((item) => !FIXED_NAV_TITLES.has(item.title)),
+)
 const hiddenNav = computed(() => new Set(navStore.HiddenNav))
 function onToggleNav(num: number, value: string | number | boolean) {
   navStore.setNavVisible(num, !!value)
@@ -96,11 +99,11 @@ onMounted(() => {
               </h3>
               <span class="text-[10px] text-gray-500">关闭后不在侧边栏显示</span>
             </div>
-            <div class="grid grid-cols-2 gap-1.5">
-              <label
-                v-for="item in navColumns"
+            <div class="rounded-xl border border-ink/[0.08] bg-ink/[0.02] overflow-hidden">
+              <div
+                v-for="item in adjustableNavItems"
                 :key="item.num"
-                class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-ink/[0.06] bg-ink/[0.02] hover:border-ink/[0.14] cursor-pointer transition-colors"
+                class="flex items-center justify-between gap-2 px-3 py-2 border-b last:border-b-0 border-ink/[0.06] hover:bg-ink/[0.04] transition-colors"
               >
                 <span class="flex items-center gap-2.5 min-w-0">
                   <!-- 统一用 alpha 遮罩 + currentColor 上色: 原图颜色不一致, 直接 img 会有的暗有的亮 -->
@@ -118,10 +121,10 @@ onMounted(() => {
                   :model-value="!hiddenNav.has(item.num)"
                   @change="(v: string | number | boolean) => onToggleNav(item.num, v)"
                 />
-              </label>
+              </div>
             </div>
             <p class="text-[10px] text-gray-600 leading-relaxed">
-              按自己的使用习惯精简导航栏。主页、常规设置与系统设置入口始终保留，避免关掉后找不到开关。
+              开关控制栏目是否在侧边栏显示。顺序固定；主页、常规设置、系统设置为固定入口，始终保留。
             </p>
           </div>
 

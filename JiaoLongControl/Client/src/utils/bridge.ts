@@ -79,7 +79,15 @@ export interface StorageDiskInfo {
 }
 
 export interface StorageInfo {
-  Memory: { TotalBytes: number; UsedBytes: number; Percent: number }
+  Memory: {
+    TotalBytes: number
+    UsedBytes: number
+    Percent: number
+    AvailableBytes?: number
+    PageFileTotalBytes?: number
+    PageFileUsedBytes?: number
+    PageFilePercent?: number
+  }
   Disks: StorageDiskInfo[]
 }
 
@@ -238,6 +246,8 @@ export interface BridgeApi {
   ConfigCtrl: {
     GetConfig(): HostBridgePromise<import('@/types/config').JiaoLongConfigType>
     SetConfig(configJson: string): HostBridgePromise<void>
+    ExportConfig(): HostBridgePromise<string>
+    ImportConfig(): HostBridgePromise<string>
   }
   AutoStart: {
     Enable(): HostBridgePromise<void>
@@ -292,8 +302,10 @@ export interface BridgeApi {
     GetGpuMemoryClockRange(gpuIndex?: number): HostBridgePromise<RangeInfo>
     LockGpuClock(freq: number, gpuIndex?: number): HostBridgePromise<void>
     LockGpuClock(minFreq: number, maxFreq: number, gpuIndex?: number): HostBridgePromise<void>
+    LockGpuClockRange(minFreq: number, maxFreq: number, gpuIndex?: number): HostBridgePromise<void>
     ResetGpuClock(gpuIndex?: number): HostBridgePromise<void>
     LockMemoryClock(freq: number, gpuIndex?: number): HostBridgePromise<void>
+    LockMemoryClockRange(minFreq: number, maxFreq: number, gpuIndex?: number): HostBridgePromise<void>
     ResetMemoryClock(gpuIndex?: number): HostBridgePromise<void>
     GetGpuCurveCapabilities(gpuIndex?: number): HostBridgePromise<GpuCurveCapabilitiesInfo>
     GetGpuCurveStatus(gpuIndex?: number): HostBridgePromise<GpuCurveStatusInfo>
@@ -325,7 +337,27 @@ export interface BridgeApi {
     GetStatus(): HostBridgePromise<import('@/types/config').BatteryStatusType>
     Enable(low: number, high: number, allowInitialDischarge: boolean): HostBridgePromise<import('@/types/config').BatteryStatusType>
     Disable(): HostBridgePromise<import('@/types/config').BatteryStatusType>
+    Pause(): HostBridgePromise<import('@/types/config').BatteryStatusType>
+    Resume(): HostBridgePromise<import('@/types/config').BatteryStatusType>
+    ChargeToFullOnce(): HostBridgePromise<import('@/types/config').BatteryStatusType>
+    CancelFullChargeOnce(allowHighSoc: boolean): HostBridgePromise<import('@/types/config').BatteryStatusType>
     ResetChannel(): HostBridgePromise<void>
+    GetDiagnostics(): HostBridgePromise<import('@/types/config').EcDiagnosticsType>
+    GetHealth(): HostBridgePromise<import('@/types/config').BatteryHealthType>
+    GetPowerHistory(): HostBridgePromise<import('@/types/config').BatteryPowerHistoryType>
+    GetBatteryHistory(): HostBridgePromise<import('@/types/config').BatteryHistoryType>
+    ClearBatteryHistory(): HostBridgePromise<void>
+  }
+  Scene: {
+    Apply(name: string): HostBridgePromise<void>
+  }
+  Sensor: {
+    GetSnapshot(): HostBridgePromise<import('@/types/config').SensorSnapshotType>
+  }
+  Telemetry: {
+    GetHistory(): HostBridgePromise<import('@/types/config').TelemetryHistoryType>
+    Clear(): HostBridgePromise<void>
+    ExportCsv(): HostBridgePromise<string>
   }
   RyzenSmu: {
     SetStapmLimit(watts: number): HostBridgePromise<void>
@@ -360,6 +392,7 @@ export interface BridgeApi {
     SetNumLock(enabled: boolean): HostBridgePromise<void>
     SetFnLock(enabled: boolean): HostBridgePromise<void>
     SetTouchpadLock(enabled: boolean): HostBridgePromise<void>
+    GetRecentEvents(): HostBridgePromise<import('@/types/config').OsdRecentEventsType>
   }
 }
 
@@ -586,9 +619,13 @@ export const NvidiaGpu = {
   GetGpuCurveCapabilities: gpuCached('GetGpuCurveCapabilities', STATIC_TTL_MS),
   LockGpuClock: (freq: number, gpuIndex?: number) =>
     call(raw.NvidiaGpu.LockGpuClock(freq, gpuIndex)),
+  LockGpuClockRange: (minFreq: number, maxFreq: number, gpuIndex?: number) =>
+    call(raw.NvidiaGpu.LockGpuClockRange(minFreq, maxFreq, gpuIndex)),
   ResetGpuClock: (gpuIndex?: number) => call(raw.NvidiaGpu.ResetGpuClock(gpuIndex)),
   LockMemoryClock: (freq: number, gpuIndex?: number) =>
     call(raw.NvidiaGpu.LockMemoryClock(freq, gpuIndex)),
+  LockMemoryClockRange: (minFreq: number, maxFreq: number, gpuIndex?: number) =>
+    call(raw.NvidiaGpu.LockMemoryClockRange(minFreq, maxFreq, gpuIndex)),
   ResetMemoryClock: (gpuIndex?: number) => call(raw.NvidiaGpu.ResetMemoryClock(gpuIndex)),
   GetGpuCurveStatus: (gpuIndex?: number) => call(raw.NvidiaGpu.GetGpuCurveStatus(gpuIndex)),
   SetGpuOffsets: (coreOffsetMhz: number, memoryOffsetMhz: number, gpuIndex?: number) =>
@@ -624,7 +661,31 @@ export const Battery = {
   Enable: (low: number, high: number, allowInitialDischarge: boolean) =>
     call(raw.Battery.Enable(low, high, allowInitialDischarge)),
   Disable: () => call(raw.Battery.Disable()),
+  Pause: () => call(raw.Battery.Pause()),
+  Resume: () => call(raw.Battery.Resume()),
+  ChargeToFullOnce: () => call(raw.Battery.ChargeToFullOnce()),
+  CancelFullChargeOnce: (allowHighSoc: boolean) =>
+    call(raw.Battery.CancelFullChargeOnce(allowHighSoc)),
   ResetChannel: () => call(raw.Battery.ResetChannel()),
+  GetDiagnostics: () => call(raw.Battery.GetDiagnostics()),
+  GetHealth: () => call(raw.Battery.GetHealth()),
+  GetPowerHistory: () => call(raw.Battery.GetPowerHistory()),
+  GetBatteryHistory: () => call(raw.Battery.GetBatteryHistory()),
+  ClearBatteryHistory: () => call(raw.Battery.ClearBatteryHistory()),
+}
+
+export const Scene = {
+  Apply: (name: string) => call(raw.Scene.Apply(name)),
+}
+
+export const Sensor = {
+  GetSnapshot: () => call(raw.Sensor.GetSnapshot()),
+}
+
+export const Telemetry = {
+  GetHistory: () => call(raw.Telemetry.GetHistory()),
+  Clear: () => call(raw.Telemetry.Clear()),
+  ExportCsv: () => call(raw.Telemetry.ExportCsv()),
 }
 
 export const RyzenSmu = {
@@ -669,12 +730,15 @@ export const Osd = {
   SetNumLock: (enabled: boolean) => call(raw.Osd.SetNumLock(enabled)),
   SetFnLock: (enabled: boolean) => call(raw.Osd.SetFnLock(enabled)),
   SetTouchpadLock: (enabled: boolean) => call(raw.Osd.SetTouchpadLock(enabled)),
+  GetRecentEvents: () => call(raw.Osd.GetRecentEvents()),
 }
 
 export const Config = {
   GetConfig: () => call(raw.ConfigCtrl.GetConfig()),
   SetConfig: (config: import('@/types/config').JiaoLongConfigType) =>
     call(raw.ConfigCtrl.SetConfig(JSON.stringify(config))),
+  ExportConfig: () => call(raw.ConfigCtrl.ExportConfig()),
+  ImportConfig: () => call(raw.ConfigCtrl.ImportConfig()),
 }
 const postMessage = (message: unknown) => {
   if (!window.chrome?.webview) {

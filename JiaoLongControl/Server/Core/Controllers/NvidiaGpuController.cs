@@ -217,7 +217,7 @@ namespace JiaoLongControl.Server.Core.Controllers
                     DriverMax = driverMaxMhz,
                 });
             }
-            catch { return new CommandResult(true, "获取成功 (Fallback)", new { Min = 0, Max = 3500 }); }
+            catch { return new CommandResult(true, "获取成功 (Fallback)", new { Min = 300, Max = 3500 }); }
         }
 
         public CommandResult GetGpuMemoryClockRange(int gpuIndex = -1)
@@ -243,7 +243,7 @@ namespace JiaoLongControl.Server.Core.Controllers
 
                 return new CommandResult(true, "获取成功", new { Min = minMhz, Max = maxMhz });
             }
-            catch { return new CommandResult(true, "获取成功 (Fallback)", new { Min = 0, Max = 10000 }); }
+            catch { return new CommandResult(true, "获取成功 (Fallback)", new { Min = 500, Max = 10000 }); }
         }
 
         /// <summary>
@@ -265,6 +265,22 @@ namespace JiaoLongControl.Server.Core.Controllers
         /// <summary>显式范围锁核频 (min=max 即钉死在固定频率)。</summary>
         public CommandResult LockGpuClock(int minFreq, int maxFreq, int gpuIndex = -1)
         {
+            try
+            {
+                NvmlInterop.SetGpuLockedClocks(ResolveGpuIndex(gpuIndex), minFreq, maxFreq);
+                return new CommandResult(true, $"GPU 频率范围已锁定 {minFreq}-{maxFreq} MHz");
+            }
+            catch (Exception ex)
+            {
+                return new CommandResult(false, $"[NvidiaGpuController] 锁定 GPU 频率范围失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>显式范围锁核频 (前端封顶用, 方法名独立避免 COM 重载歧义; min=max 即钉死)。</summary>
+        public CommandResult LockGpuClockRange(int minFreq, int maxFreq, int gpuIndex = -1)
+        {
+            if (minFreq > maxFreq)
+                return new CommandResult(false, $"[NvidiaGpuController] 最高频率 ({maxFreq} MHz) 不能低于最低频率 ({minFreq} MHz)");
             try
             {
                 NvmlInterop.SetGpuLockedClocks(ResolveGpuIndex(gpuIndex), minFreq, maxFreq);
@@ -302,6 +318,22 @@ namespace JiaoLongControl.Server.Core.Controllers
             catch (Exception ex)
             {
                 return new CommandResult(false, $"[NvidiaGpuController] 限制显存最低频率失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>显式范围锁显存频率 (前端封顶用, 方法名独立避免 COM 重载歧义; min=max 即钉死)。</summary>
+        public CommandResult LockMemoryClockRange(int minFreq, int maxFreq, int gpuIndex = -1)
+        {
+            if (minFreq > maxFreq)
+                return new CommandResult(false, $"[NvidiaGpuController] 显存最高频率 ({maxFreq} MHz) 不能低于最低频率 ({minFreq} MHz)");
+            try
+            {
+                NvmlInterop.SetMemoryLockedClocks(ResolveGpuIndex(gpuIndex), minFreq, maxFreq);
+                return new CommandResult(true, $"显存频率范围已锁定 {minFreq}-{maxFreq} MHz");
+            }
+            catch (Exception ex)
+            {
+                return new CommandResult(false, $"[NvidiaGpuController] 锁定显存频率范围失败: {ex.Message}");
             }
         }
 

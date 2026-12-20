@@ -56,13 +56,13 @@ function onClickMenuItem(key: number) {
 
 // “设置”页固定渲染在侧边栏底部，主导航仅显示其余页面（按标题查找，避免依赖固定序号）
 const settingsNum =
-  HomeCardType.find((item) => item.title === '设置')?.num ??
+  HomeCardType.find((item) => item.title === '系统设置')?.num ??
   HomeCardType[HomeCardType.length - 1]?.num ??
   10
 // 过滤掉用户隐藏的栏目 (「常规设置 → 界面栏目」里开关, 存 localStorage)
 const mainNavItems = computed(() => {
   const hidden = new Set(store.HiddenNav)
-  return HomeCardType.filter((item) => item.num !== settingsNum && !hidden.has(item.num))
+  return store.navItems.filter((item) => item.num !== settingsNum && !hidden.has(item.num))
 })
 </script>
 
@@ -129,8 +129,9 @@ const mainNavItems = computed(() => {
             <button
               :title="collapsed ? '系统设置' : undefined"
               :class="[
-                // 同主导航: 固定 px-4, 避免收起动画开始瞬间图标跳去居中再滑回来
-                'settings-entry w-full flex items-center justify-between rounded-lg transition duration-200 py-3 px-4',
+                // 固定 px-5: 与主导航一致。76px 收起态中 20px 图标 + 左右各 20px 恰好居中;
+                // 动画期间内边距不变, 图标不会被 justify-center 甩到中间再往左滑
+                'settings-entry w-full flex items-center justify-between rounded-lg transition duration-200 py-3 px-5',
                 store.SwitchPages === settingsNum ? 'active' : '',
               ]"
               @click="onClickMenuItem(settingsNum)"
@@ -146,7 +147,7 @@ const mainNavItems = computed(() => {
                   <!-- 设置图标轮廓发光 -->
                   <icon-settings
                     :class="[
-                      'text-lg relative z-10 transition duration-300',
+                      'relative z-10 text-[18px] leading-none transition duration-300',
                       store.SwitchPages === settingsNum
                         ? 'text-blue-400 drop-shadow-[0_0_6px_rgba(59,130,246,0.9)]'
                         : '',
@@ -203,6 +204,9 @@ const mainNavItems = computed(() => {
 /* 导航选中态底光: 用径向渐变代替 blur 滤镜 (动画只改 opacity, 不每帧重算高斯模糊) */
 .sidebar-glow {
   background: radial-gradient(circle, rgba(59, 130, 246, 0.55) 0%, rgba(59, 130, 246, 0) 70%);
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   will-change: opacity;
 }
 

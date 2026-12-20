@@ -1,6 +1,8 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.IO;
+using System.Runtime.InteropServices;
 using JiaoLongControl.Server.Core.Controllers;
 using JiaoLongControl.Server.Core.Models;
+using JiaoLongControl.Server.Core.Services;
 using JiaoLongControl.Server.Core.Utils;
 using Microsoft.Web.WebView2.Core;
 
@@ -17,6 +19,7 @@ namespace JiaoLongControl.Server.Interop
 
         private readonly object _configLock = new();
         private Timer? _saveTimer;
+        private Timer? _cliTimer;
 
         private CoreWebView2? _webView;
 
@@ -28,6 +31,9 @@ namespace JiaoLongControl.Server.Interop
                 null,
                 SaveIntervalMs,
                 SaveIntervalMs);
+            _cliTimer = new Timer(_ => ProcessCliCommand(), null, 800, 800);
+            PowerLink = new PowerLinkService();
+            TelemetryService = new TelemetryService();
         }
 
         public static Bridge Instance { get; } = new();
@@ -53,12 +59,22 @@ namespace JiaoLongControl.Server.Interop
         public StatusController Status { get; } = new();
         public MaintenanceController Maintenance { get; } = new();
         public BatteryController Battery { get; } = new();
+        public SceneController Scene { get; } = new();
+        public SensorController Sensor { get; } = new();
+        public TelemetryController Telemetry { get; } = new();
+        internal PowerLinkService? PowerLink { get; private set; }
+        internal TelemetryService? TelemetryService { get; private set; }
 
         public void Dispose()
         {
             _saveTimer?.Dispose();
             _saveTimer = null;
+            _cliTimer?.Dispose();
+            _cliTimer = null;
+            PowerLink?.Dispose();
+            TelemetryService?.Dispose();
             FlushIfDirty();
+            Battery.Dispose();
             Fan.Dispose();
             AutoFan.Dispose();
             ThrmLink.Dispose();
@@ -111,6 +127,89 @@ namespace JiaoLongControl.Server.Interop
             catch (Exception ex)
             {
                 Logger.Warn($"配置差异落盘失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>立即把内存配置落盘并通知前端刷新 (场景/电源联动/CLI 使用)。</summary>
+        public void SaveNow()
+        {
+            try
+            {
+                lock (_configLock)
+                {
+                    ConfigSerializer.Save(Config);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"保存配置失败: {ex.Message}");
+                return;
+            }
+            PostWebMessage("{\"type\":\"config-changed\"}");
+        }
+
+        private static string CliCommandPath =>
+            Path.Combine(ConfigSerializer.ConfigDir, "cli-command.txt");
+
+        /// <summary>轮询命令行投递文件 (由新进程写入 --scene/--cpu/--fan/--power 触发)。</summary>
+        private void ProcessCliCommand()
+        {
+            try
+            {
+                if (!File.Exists(CliCommandPath)) return;
+                string raw = File.ReadAllText(CliCommandPath).Trim();
+                File.Delete(CliCommandPath);
+                if (string.IsNullOrEmpty(raw)) return;
+                var res = ExecuteCliCommand(raw);
+                Logger.Info($"CLI 命令 {raw} -> {(res.Success ? "成功" : "失败")}: {res.Message}");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"处理 CLI 命令失败: {ex.Message}");
+            }
+        }
+
+        /// <summary>格式: scene:游戏 / cpu:高性能模式(或Id) / fan:默认 / power:ac|battery</summary>
+        public CommandResult ExecuteCliCommand(string raw)
+        {
+            int idx = raw.IndexOf(':');
+            if (idx <= 0)
+                return new CommandResult(false, "命令格式应为 动作:参数");
+            string verb = raw[..idx].Trim().ToLowerInvariant();
+            string arg = raw[(idx + 1)..].Trim();
+            if (string.IsNullOrWhiteSpace(arg))
+                return new CommandResult(false, "缺少参数");
+            switch (verb)
+            {
+                case "scene":
+                    return ProfileApplier.ApplySceneByName(arg);
+                case "cpu":
+                {
+                    var name = ProfileApplier.ApplyCpu(Config, arg);
+                    if (name == null) return new CommandResult(false, $"找不到 CPU 档位「{arg}」");
+                    Config.Scenes.ActiveScene = "";
+                    SaveNow();
+                    return new CommandResult(true, $"已切换 CPU 档位「{name}」");
+                }
+                case "fan":
+                {
+                    var name = ProfileApplier.ApplyFan(Config, arg);
+                    if (name == null) return new CommandResult(false, $"找不到风扇方案「{arg}」");
+                    Config.Scenes.ActiveScene = "";
+                    SaveNow();
+                    return new CommandResult(true, AutoFan.RuntimeRunning
+                        ? $"已切换风扇方案「{name}」"
+                        : $"已切换风扇方案「{name}」（自动风扇未运行，暂未生效）");
+                }
+                case "power":
+                {
+                    bool onAc = arg.Equals("ac", StringComparison.OrdinalIgnoreCase) ||
+                                arg.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+                                arg == "1";
+                    return ProfileApplier.ApplyPowerLinkState(onAc);
+                }
+                default:
+                    return new CommandResult(false, $"未知命令: {verb}");
             }
         }
 

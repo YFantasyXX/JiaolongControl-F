@@ -33,17 +33,23 @@ export interface CpuProfileDataType {
   CpuTurbo: boolean
 }
 
+export interface CpuProfileEntryType extends CpuProfileDataType {
+  Id: string
+  Name: string
+}
+
 export interface CpuSectionType {
   CpuProfile: string
-  Default: CpuProfileDataType
-  Performance: CpuProfileDataType
-  Saving: CpuProfileDataType
-  Custom: CpuProfileDataType
+  Profiles: CpuProfileEntryType[]
 }
 
 export interface GpuSectionType {
   GpuClock: number
   MemoryClock: number
+  /** 0 = 不封顶 */
+  GpuClockMax: number
+  /** 0 = 不封顶 */
+  MemoryClockMax: number
   CoreClockOffsetMhz: number
   MemoryClockOffsetMhz: number
 }
@@ -210,6 +216,44 @@ export interface BatterySectionType {
   Low: number
   High: number
   AllowInitialDischarge: boolean
+  /** 阈值守护: 发现阈值被重置时自动按 Low/High 重新启用 (需 AllowWrite) */
+  GuardEnabled: boolean
+}
+
+/** 场景一键切换 */
+export interface SceneProfileType {
+  Name: string
+  CpuProfileId: string
+  /** 0 = 不封顶 */
+  GpuClockMax: number
+  /** 0 = 不封顶 */
+  MemoryClockMax: number
+  FanProfile: string
+}
+
+export interface SceneSectionType {
+  ActiveScene: string
+  Scenes: SceneProfileType[]
+}
+
+/** 电源状态联动 */
+export interface PowerLinkSectionType {
+  Enabled: boolean
+  AcCpuProfileId: string
+  BatteryCpuProfileId: string
+  AcGpuClockMax: number
+  BatteryGpuClockMax: number
+  AcMemoryClockMax: number
+  BatteryMemoryClockMax: number
+  AcFanProfile: string
+  BatteryFanProfile: string
+}
+
+/** 遥测记录 */
+export interface TelemetrySectionType {
+  Enabled: boolean
+  IntervalMs: number
+  Capacity: number
 }
 
 export interface JiaoLongConfigType {
@@ -219,6 +263,9 @@ export interface JiaoLongConfigType {
   Gpu: GpuSectionType
   Fan: FanSectionType
   Battery: BatterySectionType
+  Scenes: SceneSectionType
+  PowerLink: PowerLinkSectionType
+  Telemetry: TelemetrySectionType
   Smu: SmuSectionType
   Osd: OsdSectionType
 }
@@ -245,6 +292,12 @@ export interface RuntimeStatusType {
   ChargeThresholdEnabled: boolean
   ChargeLow: number
   ChargeHigh: number
+  /** 充电已暂停 (固件策略态 0x02 + 状态 0x31) */
+  ChargePaused: boolean
+  /** 「充满一次」进行中 (阈值临时取消, 等待恢复) */
+  ChargeFullOnce: boolean
+  /** CPU 温度来源: EC=EC 原生热电偶 / LHM=EC 不可用时的降级来源 / None */
+  CpuTempSource: string
   LastError: string
   LastErrorUtc: string
   LastUpdateUtc: string
@@ -322,5 +375,252 @@ export interface BatteryStatusType {
   ConfigHigh: number
   AllowInitialDischarge: boolean
   DriverReady: boolean
+  /** 阈值守护是否开启 */
+  GuardEnabled: boolean
+  /** 守护最近一次消息 / 时间 */
+  GuardLastMessage: string
+  GuardLastUtc: string
+  /** EC 适配器类型原始码 (MethodName.SystemAcType); -1 = 不支持/读取失败 */
+  AcType: number
+  /** 充电已暂停 (策略态 0x02 + 状态 0x31) */
+  Paused: boolean
+  /** 「充满一次」进行中及原阈值 */
+  FullChargeOnceActive: boolean
+  FullChargeOnceLow: number
+  FullChargeOnceHigh: number
 }
+
+/** 充电功率/电流采样点 (Battery.GetPowerHistory) */
+export interface BatteryPowerSampleType {
+  /** Unix 毫秒时间戳 */
+  T: number
+  /** 功率 W: 正值充电 / 负值放电 */
+  PowerW: number
+  /** 电流 A: 同符号 */
+  CurrentA: number
+  VoltageV: number
+  Soc: number
+  AcOnline: boolean
+}
+
+export interface BatteryPowerHistoryType {
+  Supported: boolean
+  IntervalMs: number
+  Capacity: number
+  Items: BatteryPowerSampleType[]
+}
+
+/** HID_EVENT20 热键事件记录 (Osd.GetRecentEvents) */
+export interface OsdRecentEventType {
+  Time: string
+  Code: number
+  Hex: string
+  Name: string
+}
+
+export interface OsdRecentEventsType {
+  ChannelActive: boolean
+  Items: OsdRecentEventType[]
+}
+
+/** EC 只读诊断寄存器项 (Battery.GetDiagnostics) */
+export interface EcRegisterItemType {
+  Name: string
+  Address: string
+  /** -1 表示读取失败 */
+  Value: number
+  Hex: string
+  Note: string
+}
+
+export interface EcDiagnosticsType {
+  DriverReady: boolean
+  Poisoned: boolean
+  PoisonReason: string
+  Error: string
+  Items: EcRegisterItemType[]
+}
+
+/** 电池 / 供电历史采样点 */
+export interface BatteryHistoryPointType {
+  T: number
+  Time: string
+  Soc: number
+  OnAc: boolean
+  PowerW: number
+  CurrentA: number
+  VoltageV: number
+  HealthPercent: number
+  FullMWh: number
+  DesignedMWh: number
+  CycleCount: number
+}
+
+export interface BatteryHistoryType {
+  Capacity: number
+  File: string
+  Items: BatteryHistoryPointType[]
+}
+
+/** 传感器总览 (Sensor.GetSnapshot) */
+export interface CoreSensorType {
+  Index: number
+  ClockMhz: number
+  LoadPercent: number
+  Temperature: number
+}
+
+/** 扩展硬件传感器读数 (LHM) */
+export interface HardwareSensorReadingType {
+  Type: string
+  Name: string
+  Value: number
+}
+
+export interface HardwareSensorGroupType {
+  Category: string
+  Name: string
+  Sensors: HardwareSensorReadingType[]
+}
+
+export interface MemoryModuleType {
+  Slot: string
+  CapacityGb: number
+  SpeedMhz: number
+  ConfiguredMhz: number
+  Manufacturer: string
+  PartNumber: string
+  MemoryType: string
+}
+
+export interface PhysicalDiskType {
+  Model: string
+  SizeGb: number
+  InterfaceType: string
+  MediaType: string
+}
+
+export interface SensorSnapshotType {
+  Timestamp: string
+  Uptime: string
+  Cpu: {
+    Name: string
+    Cores: number
+    Threads: number
+    BaseFreqMhz: number
+    Usage: number
+    FrequencyMhz: number
+    Voltage: number
+    Temperature: number
+    PackagePower: number
+    TemperatureSource: string
+    TctlTdie: number
+    Ccd1Temp: number
+    Ccd2Temp: number
+    MaxCoreTemp: number
+    MaxCoreClockMhz: number
+    Vcore: number
+    MaxVid: number
+    SocVoltage: number
+    ProfileName: string
+    Pl1: number
+    Pl2: number
+    TempWall: number
+    MaxFrequencyMhz: number
+    Turbo: boolean
+    CoreSensors: CoreSensorType[]
+  }
+  Gpu: {
+    Name: string
+    DriverVersion: string
+    MemoryTotal: string
+    BusWidth: string
+    Utilization: number
+    MemoryUtilization: number
+    CoreClock: number
+    MemoryClock: number
+    Temperature: number
+    PowerW: number
+    FanRpm: number
+    MemoryTotalMb: number
+    MemoryUsedMb: number
+    MemoryFreeMb: number
+    PowerLimitW: number
+    FanPercent: number
+    PState: number
+    Throttle: string
+    PcieGen: number
+    PcieWidth: number
+    MaxSmMhz: number
+    MaxMemMhz: number
+  }
+  Storage: {
+    Memory: {
+      TotalBytes: number
+      UsedBytes: number
+      Percent: number
+      AvailableBytes: number
+      PageFileTotalBytes: number
+      PageFileUsedBytes: number
+      PageFilePercent: number
+    }
+    Disks: Array<{Name: string; Label: string; TotalBytes: number; UsedBytes: number; Percent: number}>
+  } | null
+  MemoryModules: MemoryModuleType[]
+  PhysicalDisks: PhysicalDiskType[]
+  HardwareSensors: HardwareSensorGroupType[]
+  Power: PowerStatusType | null
+  BatteryHealth: BatteryHealthType | null
+  ChargeThreshold: {Enabled: boolean; Low: number; High: number; Paused: boolean}
+  Fans: {CpuRpm: number; GpuRpm: number}
+}
+
+/** 遥测采样点 */
+export interface TelemetrySampleType {
+  T: number
+  CpuTemp: number
+  CpuPower: number
+  CpuUsage: number
+  CpuFreq: number
+  CpuVolt: number
+  GpuTemp: number
+  GpuPower: number
+  GpuUsage: number
+  GpuCoreClock: number
+  GpuMemClock: number
+  GpuFan: number
+  CpuFan: number
+  Soc: number
+  OnAc: boolean
+}
+
+export interface TelemetryHistoryType {
+  Enabled: boolean
+  IntervalMs: number
+  Capacity: number
+  /** 后台缓冲中的总点数 (Samples 只返回最近 300 点) */
+  Total?: number
+  Samples: TelemetrySampleType[]
+}
+
+/** 电池健康度 (Battery.GetHealth, Windows WMI) */
+export interface BatteryHealthType {
+  Supported: boolean
+  DesignedCapacityMwh: number
+  /** 满充容量 (取本次运行内最高读数, 用于健康度估算) */
+  FullChargedCapacityMwh: number
+  /** 当前这次 WMI 读到的满充容量原始值 (电量计会波动) */
+  RawFullChargedCapacityMwh: number
+  /** 健康度百分比 (估算); -1 未知 */
+  HealthPercent: number
+  /** 循环次数; -1 未知 */
+  CycleCount: number
+  VoltageMv: number
+  ChargeRateMw: number
+  DischargeRateMw: number
+  PowerOnline: boolean
+  Error: string
+}
+
+
 

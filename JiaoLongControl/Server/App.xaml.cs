@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
 using System.Windows;
 using JiaoLongControl.Server.Core.Services;
@@ -16,14 +17,17 @@ namespace JiaoLongControl.Server
         protected override void OnStartup(StartupEventArgs e)
         {
             LogSetup.Initialize();
+            bool cliInvocation = WriteCliCommand(e.Args);
             const string appName = "JiaoLongControl_Main_Instance";
             bool createdNew;
             _mutex = new Mutex(true, appName, out createdNew);
             if (!createdNew)
             {
                 // 已有实例: 不再弹"程序已在运行中"打断用户, 直接把那个窗口拽到前台。
+                // 命令行切换 (--scene/--cpu/--fan/--power) 只投递命令, 不要把用户窗口弹出来。
                 // 旧实例在托盘时窗口句柄可能为空, 用 EnumWindows 按进程 ID 反查。
-                ActivateExistingInstance();
+                if (!cliInvocation)
+                    ActivateExistingInstance();
                 Current.Shutdown();
                 return;
             }
@@ -100,6 +104,37 @@ namespace JiaoLongControl.Server
             }
         }
 
+        /// <summary>
+        /// 命令行切换: --scene 游戏 / --cpu 档位 / --fan 方案 / --power ac|battery。
+        /// 写入命令文件由已运行实例轮询执行; 若本进程就是首个实例, 启动后由 Bridge 自动消费。
+        /// </summary>
+        private static bool WriteCliCommand(string[] args)
+        {
+            try
+            {
+                string? verb = null, value = null;
+                for (int i = 0; i < args.Length; i++)
+                {
+                    string a = args[i].ToLowerInvariant();
+                    if ((a == "--scene" || a == "--cpu" || a == "--fan" || a == "--power") && i + 1 < args.Length)
+                    {
+                        verb = a[2..];
+                        value = args[i + 1];
+                        break;
+                    }
+                }
+                if (verb == null || string.IsNullOrWhiteSpace(value)) return false;
+                Directory.CreateDirectory(ConfigSerializer.ConfigDir);
+                File.WriteAllText(Path.Combine(ConfigSerializer.ConfigDir, "cli-command.txt"), $"{verb}:{value}");
+                return true;
+            }
+            catch
+            {
+                // CLI 投递失败不影响正常启动
+                return false;
+            }
+        }
+
         protected override void OnExit(ExitEventArgs e)
         {
             Cleanup();
@@ -173,10 +208,13 @@ namespace JiaoLongControl.Server
 
         private void PreWarmHardwareMonitor()
         {
-            _ = Task.Run(() =>
+            _ = Task.Run(async () =>
             {
                 try
                 {
+                    // 延迟预热: 把 LHM 首次采集 (约 5s, CPU/IO 密集) 让到界面/WebView2 启动之后,
+                    // 避免与冷启动争抢资源拖慢窗口显示
+                    await Task.Delay(5000);
                     var sw = Stopwatch.StartNew();
                     HardwareMonitorService.ReadCpu();
                     Logger.Info($"LHM prewarm: {sw.ElapsedMilliseconds}ms");

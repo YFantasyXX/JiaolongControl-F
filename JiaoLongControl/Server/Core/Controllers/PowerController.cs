@@ -62,13 +62,26 @@ public class PowerController
                 RedirectStandardError = true
             };
             using var process = Process.Start(psi);
-            process!.StandardOutput.ReadToEnd();
-            string error = process.StandardError.ReadToEnd();
-            process.WaitForExit(5000);
+            if (process == null)
+                return new CommandResult(false, $"{errorPrefix}powercfg {arguments} 启动失败");
+
+            // 异步读取两条管道, 避免输出量大时同步读造成死锁
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+
+            if (!process.WaitForExit(5000))
+            {
+                try { process.Kill(true); } catch { }
+                return new CommandResult(false, $"{errorPrefix}powercfg {arguments} 执行超时 (5 秒)");
+            }
+
+            string stdout = stdoutTask.GetAwaiter().GetResult();
+            string error = stderrTask.GetAwaiter().GetResult();
 
             if (process.ExitCode != 0)
             {
-                return new CommandResult(false, $"{errorPrefix}powercfg {arguments} 失败: {error}");
+                string detail = string.IsNullOrWhiteSpace(error) ? stdout.Trim() : error.Trim();
+                return new CommandResult(false, $"{errorPrefix}powercfg {arguments} 失败: {detail}");
             }
 
             return new CommandResult(true, "执行成功");

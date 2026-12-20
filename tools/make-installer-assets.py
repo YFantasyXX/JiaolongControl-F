@@ -284,46 +284,53 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     icon = decode_png(read_ico_png(ICO))
 
-    # 左侧 164x314
-    c = Canvas(164, 314)
+    # 4x 超采样: Inno Setup 会按系统 DPI 缩放向导图, 直接生成 164x314 在 125%/150% 缩放下文字会发虚。
+    # 生成 4 倍分辨率让 Inno 缩小显示, 各 DPI 下文字保持锐利。
+    S = 4
+    sc = lambda v: v * S
+
+    # 左侧 164x314 (逻辑尺寸) -> S 倍像素
+    c = Canvas(sc(164), sc(314))
     c.fill_vgrad((13, 16, 37), (7, 11, 28))
-    c.glow(120, 10, 150, (138, 43, 226), 0.42)
-    c.glow(10, 290, 140, (59, 130, 246), 0.30)
+    c.glow(sc(120), sc(10), sc(150), (138, 43, 226), 0.42)
+    c.glow(sc(10), sc(290), sc(140), (59, 130, 246), 0.30)
     # 顶部渐变亮线
-    c.hline(0, 0, 164, (139, 92, 246), (59, 130, 246))
-    c.hline(1, 0, 164, (110, 72, 200), (46, 105, 200))
-    c.hline(2, 0, 164, (40, 28, 80), (22, 45, 90))
+    c.hline(sc(0), 0, sc(164), (139, 92, 246), (59, 130, 246))
+    c.hline(sc(1), 0, sc(164), (110, 72, 200), (46, 105, 200))
+    c.hline(sc(2), 0, sc(164), (40, 28, 80), (22, 45, 90))
     # 图标柔和底光 + 圆角图标
-    c.glow(82, 104, 66, (167, 139, 250), 0.22)
-    c.draw_icon(icon, 38, 60, 88, radius=18)
+    c.glow(sc(82), sc(104), sc(66), (167, 139, 250), 0.22)
+    c.draw_icon(icon, sc(38), sc(60), sc(88), radius=sc(18))
     # 标题 / 副标题 (GDI 渲染灰度掩码)
-    c.draw_text("JiaoLong", 176, 22, (255, 255, 255), bold=True)
-    c.draw_text("Control-F", 205, 16, (196, 181, 253))
+    c.draw_text("JiaoLong", sc(176), sc(22), (255, 255, 255), bold=True)
+    c.draw_text("Control-F", sc(205), sc(16), (196, 181, 253))
     # 分隔亮线 (紫色 -> 蓝色)
-    c.hline(240, 50, 82, (139, 92, 246), (59, 130, 246))
-    c.hline(240, 82, 114, (59, 130, 246), (139, 92, 246))
-    c.draw_text("FAN & THERMAL CONTROL", 256, 9, (165, 180, 202))
-    c.draw_text("YFantasyXX", 282, 10, (120, 134, 158), alpha=220)
+    c.hline(sc(240), sc(50), sc(82), (139, 92, 246), (59, 130, 246))
+    c.hline(sc(240), sc(82), sc(114), (59, 130, 246), (139, 92, 246))
+    c.draw_text("FAN & THERMAL CONTROL", sc(256), sc(9), (165, 180, 202))
+    c.draw_text("YFantasyXX", sc(282), sc(10), (120, 134, 158), alpha=220)
     # 底部细线装饰
-    c.hline(298, 16, 148, (30, 36, 66), (16, 20, 40))
+    c.hline(sc(298), sc(16), sc(148), (30, 36, 66), (16, 20, 40))
     c.save_bmp(os.path.join(OUT, "wizard-side.bmp"))
 
     # 右上 55x55: 透明底 32 位 BMP + 圆角图标, 随向导页眉深浅主题自适应
-    size = 55
-    ico = resize(icon, 45, 45)
+    size = sc(55)
+    icon_px = sc(45)
+    ico = resize(icon, icon_px, icon_px)
     _, _, ipx = ico
     rows = [[(255, 255, 255, 0) for _ in range(size)] for _ in range(size)]
-    radius = 10
-    for y in range(45):
-        for x in range(45):
+    radius = sc(10)
+    pad = sc(5)
+    for y in range(icon_px):
+        for x in range(icon_px):
             r, g, b, a = ipx[y][x]
             cx, cy = x + 0.5, y + 0.5
-            dx = max(radius - cx, cx - (45 - radius), 0)
-            dy = max(radius - cy, cy - (45 - radius), 0)
+            dx = max(radius - cx, cx - (icon_px - radius), 0)
+            dy = max(radius - cy, cy - (icon_px - radius), 0)
             cov = max(0.0, min(1.0, (radius + 0.5) - (dx * dx + dy * dy) ** 0.5))
             aa = int(a * cov)
             if aa > 0:
-                rows[5 + y][5 + x] = (r, g, b, aa)
+                rows[pad + y][pad + x] = (r, g, b, aa)
     save_bmp32(os.path.join(OUT, "wizard-small.bmp"), size, size, rows)
     print("ok", os.listdir(OUT))
 

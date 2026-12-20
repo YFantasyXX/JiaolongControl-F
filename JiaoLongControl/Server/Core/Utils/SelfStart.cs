@@ -91,8 +91,16 @@ public class SelfStart
         }
         else
         {
-            bridge.NvidiaGpu.LockGpuClock(gpu.GpuClock);
-            bridge.NvidiaGpu.LockMemoryClock(gpu.MemoryClock);
+            int coreMax = gpu.GpuClockMax;
+            int memMax = gpu.MemoryClockMax;
+            if (coreMax > 0)
+                bridge.NvidiaGpu.LockGpuClockRange(gpu.GpuClock, coreMax);
+            else
+                bridge.NvidiaGpu.LockGpuClock(gpu.GpuClock);
+            if (memMax > 0)
+                bridge.NvidiaGpu.LockMemoryClockRange(gpu.MemoryClock, memMax);
+            else
+                bridge.NvidiaGpu.LockMemoryClock(gpu.MemoryClock);
         }
     }
 }

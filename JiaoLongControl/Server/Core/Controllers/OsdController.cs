@@ -66,6 +66,19 @@ namespace JiaoLongControl.Server.Core.Controllers
         private string? _lastMediaKey;
         private bool? _lastNum;
 
+        // 热键事件面板: HID_EVENT20 最近事件环形缓冲 (最多 30 条) + 通道是否在线
+        private const int RecentEventCapacity = 30;
+        private readonly object _recentGate = new();
+        private readonly LinkedList<RecentHotKey> _recentEvents = new();
+        private volatile bool _channelActive;
+
+        private sealed class RecentHotKey
+        {
+            public string Time { get; init; } = "";
+            public int Code { get; init; }
+            public string Name { get; init; } = "";
+        }
+
         // EC 状态基线: null = 尚无基线 (首次有效读取只记录不触发); 读取失败 (255) 跳过不更新。
         // 轮询与 HID_EVENT20 事件链路复用同一组基线做去重
         private SystemPerMode? _lastPerf;
@@ -169,8 +182,13 @@ namespace JiaoLongControl.Server.Core.Controllers
 
                 // 优先走官方 HID_EVENT20 事件通道 (即时、零轮询开销); 订阅失败退回轮询兜底
                 _eventService.EventArrived += OnHotKeyEvent;
-                if (!_eventService.Start())
+                if (_eventService.Start())
                 {
+                    _channelActive = true;
+                }
+                else
+                {
+                    _channelActive = false;
                     Logger.Info("EC 事件通道不可用, OSD 状态检测退回轮询模式");
                     StartStatePolling();
                 }
@@ -185,6 +203,7 @@ namespace JiaoLongControl.Server.Core.Controllers
         {
             try
             {
+                RecordHotKey(evt.EventName);
                 switch (evt.EventName)
                 {
                     case EventName.SystemPerMode:
@@ -208,11 +227,79 @@ namespace JiaoLongControl.Server.Core.Controllers
                     case EventName.ScrlockState:
                         DetectScrollLock();
                         break;
+                    // 其余事件 (飞行模式 / 键盘灯效 / 环境光 / 计算器 / 浏览器 / Fn+F/J/数字键 / 刷新率 / 风扇 / Win 键锁定)
+                    // 仅记录到事件面板, 不弹 OSD (本机无对应热键或固件未提供状态读数)
                 }
             }
             catch (Exception ex)
             {
                 Logger.Warn($"OSD 热键事件处理异常: {ex.Message}");
+            }
+        }
+
+        /// <summary>记录一条 HID_EVENT20 热键事件到最近事件列表 (供 OSD 页事件面板展示)。</summary>
+        private void RecordHotKey(EventName name)
+        {
+            var rec = new RecentHotKey
+            {
+                Time = DateTime.Now.ToString("HH:mm:ss"),
+                Code = (byte)name,
+                Name = HotKeyLabel(name),
+            };
+            lock (_recentGate)
+            {
+                _recentEvents.AddFirst(rec);
+                while (_recentEvents.Count > RecentEventCapacity)
+                    _recentEvents.RemoveLast();
+            }
+        }
+
+        private static string HotKeyLabel(EventName name) => name switch
+        {
+            EventName.AirPlaneMode => "飞行模式",
+            EventName.RGBKeyboardBrightness => "键盘背光亮度",
+            EventName.TouchPadState => "触摸板锁定",
+            EventName.FnState => "Fn 功能键锁定",
+            EventName.RGBKeyboardMode => "键盘灯效模式",
+            EventName.CapsLkState => "大写锁定",
+            EventName.AmbientlightState => "环境光传感器",
+            EventName.CalculatorStart => "计算器快捷键",
+            EventName.DefaultBrowserStart => "默认浏览器快捷键",
+            EventName.NumLockState => "数字锁定",
+            EventName.ScrlockState => "滚动锁定",
+            EventName.SystemPerMode => "性能模式",
+            EventName.FN_J => "Fn+J",
+            EventName.FN_F => "Fn+F",
+            EventName.FN_0 => "Fn+0",
+            EventName.FN_1 => "Fn+1",
+            EventName.FN_2 => "Fn+2",
+            EventName.FN_3 => "Fn+3",
+            EventName.FN_4 => "Fn+4",
+            EventName.FN_5 => "Fn+5",
+            EventName.PanelRefreshRate => "屏幕刷新率切换",
+            EventName.CPUFanSpeed => "CPU 风扇事件",
+            EventName.GPUFanSpeed => "GPU 风扇事件",
+            EventName.WinKeyLock => "Win 键锁定",
+            _ => $"未知事件 0x{(byte)name:X2}",
+        };
+
+        /// <summary>热键事件面板数据: 事件通道状态 + 最近 30 条事件。</summary>
+        public CommandResult GetRecentEvents()
+        {
+            lock (_recentGate)
+            {
+                var items = _recentEvents.Select(r => new
+                {
+                    r.Time,
+                    Code = r.Code,
+                    Hex = $"0x{r.Code:X2}",
+                    r.Name,
+                }).ToList();
+                return new CommandResult(true, "获取成功", new
+                {
+                    ChannelActive = _channelActive,
+                    Items = items,
+                });
             }
         }
 

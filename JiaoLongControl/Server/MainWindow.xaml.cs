@@ -71,7 +71,16 @@ namespace JiaoLongControl.Server
             ApplyThemeColors();
             InitializePaths();
             InitializeTray();
-            CreateWebView();
+            // WebView 等窗口 Loaded (已有 HWND 且可见) 后再创建并初始化:
+            // 构造阶段窗口尚未显示时调用 EnsureCoreWebView2Async 在冷启动时偶发长时间挂起,
+            // 旧重试逻辑还会因更换 Environment 必然失败, 只能手动点「重新加载」。
+            // --boot 隐藏启动不会触发 Loaded: 常驻托盘时零 WebView 开销, 首次打开窗口才初始化。
+            Loaded += (_, _) =>
+            {
+                if (_webView == null)
+                    CreateWebView();
+            };
+            Logger.Info($"MainWindow 构造完成 (Loaded={IsLoaded})");
 
             // 启动后立刻在后台恢复开机策略，不依赖窗口显示。
             // 注意：--boot 隐藏启动时 App.OnStartup 不会 Show 本窗口，Loaded 事件永远不触发，
@@ -125,7 +134,9 @@ namespace JiaoLongControl.Server
                 int border = _isLight
                     ? 0xF0 | (0xF3 << 8) | (0xF9 << 16)   // ~#F0F3F9
                     : 0x0C | (0x0E << 8) | (0x20 << 16);  // ~#0C0E20
-                DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref border, sizeof(int));
+                int hr = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref border, sizeof(int));
+                if (hr != 0)
+                    Logger.Warn($"DwmSetWindowAttribute(BorderColor) 返回 0x{hr:X8}（系统不支持时可能仍显示默认边框）");
             }
             catch (Exception ex)
             {
@@ -244,26 +255,86 @@ namespace JiaoLongControl.Server
         /// 页面导航失败自动重试；最终失败显示带「重新加载」按钮的错误提示而不是静默白屏。
         /// 每步完成后校验 generation，若期间窗口被销毁或 WebView 被重建则立即放弃，防止操作旧实例。
         /// </summary>
+        // 全进程共用一个 Environment: 同一个 WebView 只能绑定一个 Environment, 每次新建 Environment 再 Ensure
+        // 必定抛 "already initialized with a different CoreWebView2Environment"。
+        private static Task<CoreWebView2Environment>? _envCreateTask;
+        private static readonly object _envCreateGate = new();
+
+        private static Task<CoreWebView2Environment> GetWebViewEnvironmentAsync(string userDataFolder)
+        {
+            lock (_envCreateGate)
+            {
+                if (_envCreateTask == null || _envCreateTask.IsFaulted || _envCreateTask.IsCanceled)
+                {
+                    Directory.CreateDirectory(userDataFolder);
+                    _envCreateTask = CoreWebView2Environment.CreateAsync(null, userDataFolder);
+                }
+                return _envCreateTask;
+            }
+        }
+
+        private static string GetAppVersion()
+        {
+            foreach (var attr in Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>())
+            {
+                if (attr.Key == "AppVersion")
+                    return attr.Value ?? "0.0.0";
+            }
+            return "0.0.0";
+        }
+
+        /// <summary>
+        /// 仅在程序版本变化 (升级安装) 时清一次 WebView2 磁盘缓存:
+        /// 升级会整目录替换 WebRoot 且资源文件名带哈希, 需避免虚拟域名命中旧版 index.html;
+        /// 平时启动不清可省掉每次 1~2 秒的阻塞。只清 DiskCache, 不动 localStorage(主题缓存)。
+        /// </summary>
+        private static async Task ClearWebViewDiskCacheOnUpgradeAsync(CoreWebView2 core, string userDataFolder)
+        {
+            try
+            {
+                string marker = Path.Combine(userDataFolder, "webroot-version.txt");
+                string version = GetAppVersion();
+                string last = File.Exists(marker) ? File.ReadAllText(marker).Trim() : "";
+                if (string.Equals(last, version, StringComparison.Ordinal))
+                    return;
+
+                await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+                try
+                {
+                    File.WriteAllText(marker, version);
+                }
+                catch
+                {
+                    // 写标记失败只影响下次清缓存, 忽略
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"清理 WebView2 磁盘缓存失败: {ex.Message}");
+            }
+        }
+
         private async Task InitializeWebViewAsync(WebView2 view, int generation)
         {
-            // 阶段一：创建 WebView2 环境（重启后首次冷启动较慢，或 userDataFolder 被上次残留进程锁定，
-            // 递增重试给 WebView2 释放锁/完成初始化留出时间；加超时防止 CreateAsync 静默挂起导致死屏）
+            // 阶段一：创建/复用 WebView2 环境并初始化核心。
+            // Environment 只创建一次并缓存, 超时后继续等待同一个初始化任务:
+            // 旧逻辑超时后每次重建 Environment 重试, 同一个 WebView 换 Environment 必定抛
+            // "already initialized with a different CoreWebView2Environment", 3 次全败只能手动「重新加载」。
+            string userDataFolder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "JiaoLongControl",
+                "WebView2"
+            );
+
             bool envReady = false;
+            Task? initTask = null;
             for (int attempt = 1; attempt <= 3 && !envReady; attempt++)
             {
                 try
                 {
-                    string userDataFolder = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "JiaoLongControl",
-                        "WebView2"
-                    );
-                    Directory.CreateDirectory(userDataFolder);
-
-                    // CoreWebView2Environment.CreateAsync 在 userDataFolder 被残留进程锁定时可能长时间挂起而非抛异常，
-                    // 必须用超时保护，否则初始化永远卡在第一步，界面停留在加载提示
-                    var envTask = CoreWebView2Environment.CreateAsync(null, userDataFolder);
-                    var envDone = await Task.WhenAny(envTask, Task.Delay(TimeSpan.FromSeconds(15)));
+                    // CoreWebView2Environment.CreateAsync 在 userDataFolder 被残留进程锁定时可能长时间挂起而非抛异常
+                    var envTask = GetWebViewEnvironmentAsync(userDataFolder);
+                    var envDone = await Task.WhenAny(envTask, Task.Delay(TimeSpan.FromSeconds(20)));
                     if (envDone != envTask)
                         throw new TimeoutException("WebView2 环境创建超时（userDataFolder 可能被残留进程锁定）");
                     var env = await envTask;
@@ -271,10 +342,11 @@ namespace JiaoLongControl.Server
                     if (generation != _webViewGeneration || _webViewDestroyed)
                         return;
 
-                    var initTask = view.EnsureCoreWebView2Async(env);
-                    var initDone = await Task.WhenAny(initTask, Task.Delay(TimeSpan.FromSeconds(15)));
+                    initTask ??= view.EnsureCoreWebView2Async(env);
+                    var initDone = await Task.WhenAny(initTask,
+                        Task.Delay(TimeSpan.FromSeconds(attempt == 1 ? 25 : 20)));
                     if (initDone != initTask)
-                        throw new TimeoutException("WebView2 初始化超时");
+                        throw new TimeoutException("WebView2 初始化超时（仍在前台等待冷启动完成）");
                     await initTask;
 
                     if (generation != _webViewGeneration || _webViewDestroyed)
@@ -282,27 +354,17 @@ namespace JiaoLongControl.Server
 
                     ConfigureWebView(view, generation);
                     Bridge.Instance.InitWebView(SafeCore(view)!);
+                    Logger.Info("WebView2 核心初始化完成");
 
-                    // 升级安装会整目录替换 WebRoot 且资源文件名带内容哈希, 先清磁盘缓存,
-                    // 避免虚拟域名命中旧版 index.html 而引用到已不存在的旧资源;
-                    // 只清 DiskCache, 不动 localStorage(主题缓存)与 Cookie。
-                    // 必须等清完再导航: 提前弃等会让清缓存与导航后的首批宿主调用并发, 响应可能丢失。
-                    try
-                    {
-                        await SafeCore(view)!.Profile.ClearBrowsingDataAsync(
-                            CoreWebView2BrowsingDataKinds.DiskCache);
-                    }
-                    catch (Exception cacheEx)
-                    {
-                        Logger.Error($"清理 WebView2 磁盘缓存失败: {cacheEx.Message}");
-                    }
+                    // 升级安装后清一次磁盘缓存, 必须清完再导航 (避免旧 index.html 引用已删除资源)
+                    await ClearWebViewDiskCacheOnUpgradeAsync(SafeCore(view)!, userDataFolder);
 
                     envReady = true;
                 }
                 catch (Exception ex)
                 {
                     Logger.Error($"WebView2 初始化失败（第 {attempt} 次）: {ex.Message}");
-                    
+
                     if (IsWebView2RuntimeMissing(ex))
                     {
                         if (generation == _webViewGeneration && !_webViewDestroyed)
@@ -310,18 +372,19 @@ namespace JiaoLongControl.Server
                         return;
                     }
 
-                    if (attempt < 3)
-                    {
-                        await Task.Delay(1500 * attempt); // 1.5s / 3s
-                        if (generation != _webViewGeneration || _webViewDestroyed)
-                            return;
-                    }
-                    else
+                    // 初始化任务本身已失败 (非超时): 同一个 WebView 不能换 Environment 重试,
+                    // 直接显示错误, 由「重新加载」销毁并重建 WebView + 新浏览器进程。
+                    bool initFaulted = initTask is { IsFaulted: true };
+                    if (initFaulted || attempt == 3)
                     {
                         if (generation == _webViewGeneration && !_webViewDestroyed)
-                            ShowWebViewError($"界面初始化失败：{ex.Message}\n请确认已安装 Microsoft Edge WebView2 Runtime 后点击「重新加载」重试。");
+                            ShowWebViewError($"界面初始化失败：{ex.Message}\n请点击「重新加载」重试。");
                         return;
                     }
+
+                    await Task.Delay(800);
+                    if (generation != _webViewGeneration || _webViewDestroyed)
+                        return;
                 }
             }
 
@@ -952,9 +1015,10 @@ namespace JiaoLongControl.Server
         {
             if (IsWebViewReady())
                 return true;
-            if (!_webViewDestroyed)
-                DestroyWebView();
-            CreateWebView();
+            // 初始化进行中（Loaded 后刚创建）时不再销毁重来, 等待其完成;
+            // 仅当 WebView 完全不存在（从未创建/已销毁）时才创建。
+            if (_webViewDestroyed)
+                CreateWebView();
             return false;
         }
 
@@ -1009,10 +1073,12 @@ namespace JiaoLongControl.Server
         /// <summary>按当前主题刷新窗口/WebView/遮罩配色(启动与 theme-changed 时调用)</summary>
         private void ApplyThemeColors()
         {
-            // 窗口自身的背景只在 WebViewHost 的 2px Margin 里露出来 (那圈是拖拽缩放用的)。
+            // 2px 拖拽外框由 WindowFrame 这层 Border 自己画, 不依赖 Window 背景 / DWM 玻璃框:
             // 必须和前端 body 主背景渐变一致 (Global.scss --color-bg-grad-top/bottom),
             // 固定深色会在浅色主题四周露一圈黑边, 固定浅色又会在深色主题露白边。
-            Background = CreateWindowFrameBrush(_isLight);
+            var frameBrush = CreateWindowFrameBrush(_isLight);
+            Background = frameBrush;
+            WindowFrame.Background = frameBrush;
             ApplyDwmFrame();
             if (_webView != null)
             {

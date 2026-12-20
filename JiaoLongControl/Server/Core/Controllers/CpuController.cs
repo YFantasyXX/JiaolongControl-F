@@ -9,6 +9,9 @@ namespace JiaoLongControl.Server.Core.Controllers
     [ClassInterface(ClassInterfaceType.AutoDual)]
     public class CpuController
     {
+        /// <summary>最近一次 CPU 温度读数来源: EC = EC 原生热电偶, LHM = LibreHardwareMonitor 降级, None = 均不可用</summary>
+        public static string LastTempSource { get; private set; } = "EC";
+
         private CommandResult SetCpuPowerItem(CPUPower kind, byte value)
         {
             var res = MethodServices.SetValue(MethodName.CPUPower, new byte[2] { (byte)kind, value });
@@ -56,7 +59,29 @@ namespace JiaoLongControl.Server.Core.Controllers
         public CommandResult GetCPUThermometer()
         {
             var res = MethodServices.GetValue<byte>(MethodName.CPUThermometer);
-            return new CommandResult(true, $"读取成功", res);
+            if (res is > 0 and < 150)
+            {
+                LastTempSource = "EC";
+                return new CommandResult(true, "读取成功", res);
+            }
+
+            // EC 原生温度传感器不可用 (0/255/异常) 时降级到 LHM, 避免趋势图/曲线掉成 0
+            try
+            {
+                var cpu = HardwareMonitorService.ReadCpu();
+                if (cpu.Temperature is > 0 and < 150)
+                {
+                    LastTempSource = "LHM";
+                    return new CommandResult(true, "EC 温度不可用，已降级为 LHM 温度", cpu.Temperature);
+                }
+            }
+            catch
+            {
+                // 降级失败, 返回原始结果
+            }
+
+            LastTempSource = "None";
+            return new CommandResult(true, "读取成功", res);
         }
 
         public CommandResult GetPhysicalCoreCount()

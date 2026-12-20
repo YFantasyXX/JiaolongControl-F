@@ -1,11 +1,11 @@
 <script lang="ts" setup>
-import {computed, onMounted, ref} from 'vue'
+import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {Message} from '@arco-design/web-vue'
 import SettingToggle from '@/components/common/SettingToggle.vue'
 import EditableValue from '@/components/common/EditableValue.vue'
 import {useConfigStore} from '@/stores/config'
 import {Osd} from '@/utils/bridge'
-import type {OsdPosition} from '@/types/config'
+import type {OsdPosition, OsdRecentEventsType} from '@/types/config'
 
 const configStore = useConfigStore()
 const osdData = computed(() => configStore.config?.Osd)
@@ -162,8 +162,32 @@ const previewItems = [
   { kind: 'media', label: '媒体播放' },
 ]
 
+// ===== EC 热键事件面板 (HID_EVENT20 最近 30 条) =====
+const recentEvents = ref<OsdRecentEventsType | null>(null)
+let eventsTimer: number | null = null
+
+async function loadRecentEvents() {
+  try {
+    const res = await Osd.GetRecentEvents()
+    if (res.Success && res.Data) recentEvents.value = res.Data
+  } catch {
+    /* 事件面板读取失败不影响其它设置 */
+  }
+}
+
 onMounted(() => {
   refreshVolume()
+  void loadRecentEvents()
+  eventsTimer = window.setInterval(() => {
+    if (!document.hidden) void loadRecentEvents()
+  }, 2000)
+})
+
+onUnmounted(() => {
+  if (eventsTimer !== null) {
+    window.clearInterval(eventsTimer)
+    eventsTimer = null
+  }
 })
 </script>
 
@@ -231,6 +255,53 @@ onMounted(() => {
             description="系统有程序开始播放音乐或切歌时，显示曲名与歌手（经 Windows 系统媒体会话检测，支持网易云、Spotify、浏览器等）；胶囊右侧提供上一曲 / 播放暂停 / 下一曲控制按钮"
             title="媒体播放提示"
           />
+
+          <!-- EC 热键事件面板 -->
+          <div class="panel-card space-y-3">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h3 class="text-[13px] font-semibold text-ink">EC 热键事件</h3>
+                <p class="text-[10px] text-gray-500 mt-0.5">
+                  HID_EVENT20 上报的最近 30 条原生热键事件（每 2 秒刷新）
+                </p>
+              </div>
+              <span
+                class="text-[10px] px-2 py-0.5 rounded-full border"
+                :class="
+                  recentEvents?.ChannelActive
+                    ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/[0.06]'
+                    : 'text-amber-400 border-amber-500/30 bg-amber-500/[0.06]'
+                "
+              >
+                {{ recentEvents?.ChannelActive ? '事件通道已连接' : '事件通道未连接' }}
+              </span>
+            </div>
+            <div v-if="recentEvents?.Items?.length" class="max-h-[240px] overflow-y-auto">
+              <table class="w-full text-[11px] font-mono">
+                <thead>
+                  <tr class="text-gray-500 text-left">
+                    <th class="py-1 pr-3 font-medium">时间</th>
+                    <th class="py-1 pr-3 font-medium">代码</th>
+                    <th class="py-1 font-medium">事件</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(ev, i) in recentEvents.Items"
+                    :key="`${ev.Time}-${ev.Code}-${i}`"
+                    class="border-t border-ink/[0.05]"
+                  >
+                    <td class="py-1 pr-3 text-gray-400">{{ ev.Time }}</td>
+                    <td class="py-1 pr-3 text-gray-500">{{ ev.Hex }}</td>
+                    <td class="py-1 text-ink font-sans">{{ ev.Name }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="text-[11px] text-gray-500">
+              暂无事件；按下原生 Fn 热键（性能模式 / 背光 / 刷新率 / Win 键等）后在此记录
+            </div>
+          </div>
         </div>
 
         <!-- ==================== 右列: 显示效果与预览 ==================== -->

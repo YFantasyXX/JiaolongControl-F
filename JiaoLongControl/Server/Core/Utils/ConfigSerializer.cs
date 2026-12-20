@@ -48,7 +48,7 @@ public static class ConfigSerializer
         {
             var yaml = File.ReadAllText(ConfigPath);
             yaml = MigrateLegacyKeys(yaml);
-            return MigrateFanProfiles(Deserializer.Deserialize<JiaoLongConfig>(yaml) ?? new JiaoLongConfig());
+            return LoadFromYaml(yaml);
         }
         catch (Exception)
         {
@@ -58,7 +58,7 @@ public static class ConfigSerializer
                 {
                 var yaml = File.ReadAllText(BackupPath);
                 yaml = MigrateLegacyKeys(yaml);
-                return MigrateFanProfiles(Deserializer.Deserialize<JiaoLongConfig>(yaml) ?? new JiaoLongConfig());
+                return LoadFromYaml(yaml);
                 }
                 catch
                 {
@@ -68,6 +68,15 @@ public static class ConfigSerializer
 
             return new JiaoLongConfig();
         }
+    }
+
+    private static JiaoLongConfig LoadFromYaml(string yaml)
+    {
+        var config = Deserializer.Deserialize<JiaoLongConfig>(yaml) ?? new JiaoLongConfig();
+        config = MigrateFanProfiles(config);
+        config = MigrateCpuProfiles(yaml, config);
+        NormalizeScenes(config);
+        return config;
     }
 
     private static string MigrateLegacyKeys(string yaml)
@@ -126,8 +135,131 @@ public static class ConfigSerializer
         return true;
     }
 
+    /// <summary>旧版固定四字段结构 (Default/Performance/Saving/Custom), 仅用于升级迁移读取。</summary>
+    private class LegacyCpuProbe
+    {
+        public LegacyCpuSection? Cpu { get; set; }
+    }
+
+    private class LegacyCpuSection
+    {
+        public string? CpuProfile { get; set; }
+        public CpuProfileData? Default { get; set; }
+        public CpuProfileData? Performance { get; set; }
+        public CpuProfileData? Saving { get; set; }
+        public CpuProfileData? Custom { get; set; }
+    }
+
+    /// <summary>
+    /// 旧配置 CPU 档位是 Default/Performance/Saving/Custom 四个固定字段, 新结构改为可增删改名的 Profiles 列表。
+    /// 检测到旧字段时把旧数值搬进对应内置档位, 避免升级后丢失用户调好的参数。
+    /// </summary>
+    private static JiaoLongConfig MigrateCpuProfiles(string yaml, JiaoLongConfig config)
+    {
+        try
+        {
+            var legacy = Deserializer.Deserialize<LegacyCpuProbe>(yaml)?.Cpu;
+            if (legacy != null && (legacy.Default != null || legacy.Performance != null || legacy.Saving != null || legacy.Custom != null))
+            {
+                var defaults = CpuSection.CreateDefaultProfiles();
+                CopyCpuValues(legacy.Default, defaults[0]);
+                CopyCpuValues(legacy.Performance, defaults[1]);
+                CopyCpuValues(legacy.Saving, defaults[2]);
+                CopyCpuValues(legacy.Custom, defaults[3]);
+                config.Cpu.Profiles = defaults;
+                if (!string.IsNullOrWhiteSpace(legacy.CpuProfile))
+                    config.Cpu.CpuProfile = legacy.CpuProfile!;
+            }
+        }
+        catch
+        {
+            // 迁移失败时保留默认档位, 不阻断启动
+        }
+        NormalizeCpuProfiles(config);
+        return config;
+    }
+
+    private static void CopyCpuValues(CpuProfileData? src, CpuProfileEntry dst)
+    {
+        if (src == null) return;
+        dst.CpuLongPower = src.CpuLongPower;
+        dst.CpuShortPower = src.CpuShortPower;
+        dst.CpuTempWall = src.CpuTempWall;
+        dst.CpuMaxFrequency = src.CpuMaxFrequency;
+        dst.CpuTurbo = src.CpuTurbo;
+    }
+
+    /// <summary>保证档位列表/Id/选中项始终合法, 防止手改配置或异常数据导致界面空白。</summary>
+    public static void NormalizeCpuProfiles(JiaoLongConfig config)
+    {
+        if (config.Cpu == null) config.Cpu = new CpuSection();
+        var cpu = config.Cpu;
+        if (cpu.Profiles == null || cpu.Profiles.Count == 0)
+            cpu.Profiles = CpuSection.CreateDefaultProfiles();
+
+        var seen = new HashSet<string>();
+        for (int i = 0; i < cpu.Profiles.Count; i++)
+        {
+            var p = cpu.Profiles[i];
+            if (p == null)
+            {
+                p = new CpuProfileEntry();
+                cpu.Profiles[i] = p;
+            }
+            if (string.IsNullOrWhiteSpace(p.Id) || !seen.Add(p.Id))
+            {
+                string id;
+                int n = i;
+                do { id = $"profile-{n++}"; } while (seen.Contains(id));
+                p.Id = id;
+                seen.Add(id);
+            }
+            if (string.IsNullOrWhiteSpace(p.Name))
+                p.Name = $"配置 {i + 1}";
+        }
+        if (string.IsNullOrEmpty(cpu.CpuProfile) || !cpu.Profiles.Any(p => p.Id == cpu.CpuProfile))
+            cpu.CpuProfile = cpu.Profiles[0].Id;
+    }
+
+    public static void NormalizeScenes(JiaoLongConfig config)
+    {
+        if (config.Scenes == null) config.Scenes = new SceneSection();
+        var scenes = config.Scenes.Scenes;
+        if (scenes == null || scenes.Count == 0)
+            scenes = config.Scenes.Scenes = SceneSection.CreateDefaultScenes();
+        for (int i = scenes.Count - 1; i >= 0; i--)
+        {
+            if (scenes[i] == null) scenes.RemoveAt(i);
+        }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < scenes.Count; i++)
+        {
+            var s = scenes[i];
+            s.Name = (s.Name ?? "").Trim();
+            if (s.Name.Length == 0 || !seen.Add(s.Name))
+            {
+                string baseName = string.IsNullOrWhiteSpace(s.Name) ? "场景" : s.Name;
+                int n = i + 1;
+                string name;
+                do { name = $"{baseName} {n++}"; } while (!seen.Add(name));
+                s.Name = name;
+            }
+            s.CpuProfileId ??= "default";
+            s.FanProfile ??= "";
+            s.GpuClockMax = Math.Max(0, s.GpuClockMax);
+            s.MemoryClockMax = Math.Max(0, s.MemoryClockMax);
+        }
+        if (scenes.Count == 0)
+            scenes.AddRange(SceneSection.CreateDefaultScenes());
+        if (!string.IsNullOrEmpty(config.Scenes.ActiveScene) &&
+            !scenes.Any(s => s.Name == config.Scenes.ActiveScene))
+            config.Scenes.ActiveScene = "";
+    }
+
     public static void Save(JiaoLongConfig config)
     {
+        NormalizeCpuProfiles(config);
+        NormalizeScenes(config);
         Directory.CreateDirectory(ConfigDir);
         var yaml = Serialize(config);
         if (File.Exists(ConfigPath))

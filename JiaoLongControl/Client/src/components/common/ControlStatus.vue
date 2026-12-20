@@ -94,7 +94,10 @@ onUnmounted(() => {
     <template v-if="status">
       <div class="flex items-center gap-4 text-gray-400">
         <span>
-          CPU <b class="text-ink font-mono">{{ status.CpuTemp }}°C</b>
+          CPU
+          <b class="text-ink font-mono" :title="status.CpuTempSource === 'LHM' ? 'EC 原生温度不可用，已降级为 LHM 温度' : status.CpuTempSource === 'None' ? 'EC / LHM 温度均不可用' : 'EC 原生温度传感器'">
+            {{ status.CpuTemp }}°C
+          </b>
           <span class="text-gray-500">/</span>
           <b class="text-ink font-mono">{{ status.CpuFanRpm }}</b> RPM
         </span>
@@ -114,9 +117,17 @@ onUnmounted(() => {
             {{ status.ThrmConnected ? '已连接' : '未连接' }}
           </b>
         </span>
-        <span v-if="status.ChargeThresholdEnabled">
-          充电 <b class="text-emerald-400 font-mono">{{ status.ChargeLow }}%~{{ status.ChargeHigh }}%</b>
+        <span v-if="status.ChargePaused">
+          充电 <b class="text-amber-400">已暂停</b>
         </span>
+        <template v-else>
+          <span v-if="status.ChargeThresholdEnabled">
+            充电 <b class="text-emerald-400 font-mono">{{ status.ChargeLow }}%~{{ status.ChargeHigh }}%</b>
+          </span>
+          <span v-if="status.ChargeFullOnce">
+            充满一次 <b class="text-sky-400">中 → 100%</b>
+          </span>
+        </template>
       </div>
 
       <div class="ml-auto flex items-center gap-2 shrink-0">
