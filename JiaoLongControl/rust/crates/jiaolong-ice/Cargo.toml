@@ -1,0 +1,20 @@
+[package]
+name = "jiaolong-ice"
+version = "10.21.16"
+description = "JiaoLong Control iced native host"
+edition = "2021"
+
+[[bin]]
+name = "JiaoLongControl"
+path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3.0"
+
+[dependencies]
+iced = { version = "0.14", default-features = false, features = ["canvas", "tokio", "wgpu", "crisp", "web-colors", "image-without-codecs"] }
+serde = { version = "1", features = ["derive"] }
+windows = { version = "0.62", default-features = false, features = ["Media_Control", "Foundation"] }
+serde_json = "1"
+jiaolongd = { path = "../jiaolongd" }
+jlc-hw = { path = "../jlc-hw" }

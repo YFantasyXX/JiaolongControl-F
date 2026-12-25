@@ -1,0 +1,578 @@
+Version: 10.21.16.77
+App:
+  # 开机后最小化到托盘
+  BootMinimized: false
+  # 开机自动启动高级风扇控制系统
+  BootAdvancedFanControlSystem: false
+  # 开机自动启动高级CPU系统
+  BootAdvancedCPUSystem: false
+  # 开机自动启动高级GPU系统
+  BootAdvancedGPUSystem: false
+  # 开机自动设置Ryzen SMU Curve Optimizer All
+  BootSetRyzenSmuCurveOptimizerAll: false
+  # 开机自动应用Ryzen SMU Curve Optimizer时使用分核降压 (代替全核)
+  BootSetRyzenSmuCurveOptimizerPerCore: false
+  # 开机自动开启键盘渐变
+  BootKeyboardGradient: false
+  # 启用后 CPU 页面的核心电压偏移替换为分核心降压 (应用时逐核心写入 Curve Optimizer Per Core 数值)
+  CpuCurveOptimizerPerCore: false
+  # 开机自动应用GPU参数时改用高级超频数值 (频率偏移代替频率锁定)
+  BootGpuUseAdvancedOffsets: false
+  # 界面主题: light / dark / system (默认跟随系统)
+  Theme: system
+  # 主窗口记忆宽度 (DIP), 0 = 未记忆, 默认按 XAML 尺寸启动, 关闭时写入当前窗口大小
+  WindowWidth: 0
+  # 主窗口记忆高度 (DIP), 0 = 未记忆, 默认按 XAML 尺寸启动, 关闭时写入当前窗口大小
+  WindowHeight: 0
+Cpu:
+  # 当前选中档位 Id (default / performance / saving 或自定义档位 Id)
+  CpuProfile: default
+  # CPU 档位列表 (可新增/改名/删除; 内置 default/performance/saving 受保护)
+  Profiles:
+  - # 档位唯一标识
+    Id: default
+    # 档位显示名称
+    Name: 默认配置
+    # CPU长期功率限制 (W)
+    # 范围: 5 ~ 120
+    CpuLongPower: 45
+    # CPU短期功率限制 (W)
+    # 范围: 5 ~ 150
+    CpuShortPower: 65
+    # CPU温度墙 (℃)
+    # 范围: 60 ~ 105
+    CpuTempWall: 90
+    # CPU最大频率 (MHz)
+    # 范围: 2000 ~ 6000
+    CpuMaxFrequency: 4400
+    # CPU睿频开关
+    CpuTurbo: true
+  - # 档位唯一标识
+    Id: performance
+    # 档位显示名称
+    Name: 高性能模式
+    # CPU长期功率限制 (W)
+    # 范围: 5 ~ 120
+    CpuLongPower: 65
+    # CPU短期功率限制 (W)
+    # 范围: 5 ~ 150
+    CpuShortPower: 90
+    # CPU温度墙 (℃)
+    # 范围: 60 ~ 105
+    CpuTempWall: 95
+    # CPU最大频率 (MHz)
+    # 范围: 2000 ~ 6000
+    CpuMaxFrequency: 4700
+    # CPU睿频开关
+    CpuTurbo: true
+  - # 档位唯一标识
+    Id: saving
+    # 档位显示名称
+    Name: 节能模式
+    # CPU长期功率限制 (W)
+    # 范围: 5 ~ 120
+    CpuLongPower: 30
+    # CPU短期功率限制 (W)
+    # 范围: 5 ~ 150
+    CpuShortPower: 45
+    # CPU温度墙 (℃)
+    # 范围: 60 ~ 105
+    CpuTempWall: 85
+    # CPU最大频率 (MHz)
+    # 范围: 2000 ~ 6000
+    CpuMaxFrequency: 3800
+    # CPU睿频开关
+    CpuTurbo: true
+  - # 档位唯一标识
+    Id: custom
+    # 档位显示名称
+    Name: 自定义配置
+    # CPU长期功率限制 (W)
+    # 范围: 5 ~ 120
+    CpuLongPower: 45
+    # CPU短期功率限制 (W)
+    # 范围: 5 ~ 150
+    CpuShortPower: 55
+    # CPU温度墙 (℃)
+    # 范围: 60 ~ 105
+    CpuTempWall: 95
+    # CPU最大频率 (MHz)
+    # 范围: 2000 ~ 6000
+    CpuMaxFrequency: 4800
+    # CPU睿频开关
+    CpuTurbo: true
+Gpu:
+  # GPU核心频率 (MHz)
+  GpuClock: 0
+  # GPU显存频率 (MHz)
+  MemoryClock: 100
+  # GPU核心最高频率封顶 (MHz, 0=不封顶)
+  GpuClockMax: 0
+  # 显存最高频率封顶 (MHz, 0=不封顶)
+  MemoryClockMax: 0
+  # GPU核心频率偏移 (MHz, 负值为降压)
+  CoreClockOffsetMhz: 0
+  # GPU显存频率偏移 (MHz)
+  MemoryClockOffsetMhz: 0
+Fan:
+  # 合并CPU/GPU风扇曲线
+  FanCurveMerge: false
+  # 手动风扇转速 (RPM)
+  ManualFanSpeed: 1500
+  CpuFanCurve:
+  - # 温度 (℃)
+    temp: 30
+    # 转速 (RPM)
+    speed: 1500
+  - # 温度 (℃)
+    temp: 45
+    # 转速 (RPM)
+    speed: 1500
+  - # 温度 (℃)
+    temp: 55
+    # 转速 (RPM)
+    speed: 1500
+  - # 温度 (℃)
+    temp: 60
+    # 转速 (RPM)
+    speed: 1500
+  - # 温度 (℃)
+    temp: 65
+    # 转速 (RPM)
+    speed: 2104
+  - # 温度 (℃)
+    temp: 70
+    # 转速 (RPM)
+    speed: 2778
+  - # 温度 (℃)
+    temp: 75
+    # 转速 (RPM)
+    speed: 3158
+  - # 温度 (℃)
+    temp: 80
+    # 转速 (RPM)
+    speed: 3365
+  - # 温度 (℃)
+    temp: 86
+    # 转速 (RPM)
+    speed: 3607
+  - # 温度 (℃)
+    temp: 91
+    # 转速 (RPM)
+    speed: 3849
+  - # 温度 (℃)
+    temp: 94
+    # 转速 (RPM)
+    speed: 4828
+  - # 温度 (℃)
+    temp: 97
+    # 转速 (RPM)
+    speed: 5415
+  - # 温度 (℃)
+    temp: 100
+    # 转速 (RPM)
+    speed: 5800
+  - # 温度 (℃)
+    temp: 105
+    # 转速 (RPM)
+    speed: 5800
+  - # 温度 (℃)
+    temp: 110
+    # 转速 (RPM)
+    speed: 5800
+  GpuFanCurve:
+  - # 温度 (℃)
+    temp: 30
+    # 转速 (RPM)
+    speed: 1500
+  - # 温度 (℃)
+    temp: 45
+    # 转速 (RPM)
+    speed: 2500
+  - # 温度 (℃)
+    temp: 55
+    # 转速 (RPM)
+    speed: 2800
+  - # 温度 (℃)
+    temp: 60
+    # 转速 (RPM)
+    speed: 3000
+  - # 温度 (℃)
+    temp: 65
+    # 转速 (RPM)
+    speed: 4000
+  - # 温度 (℃)
+    temp: 70
+    # 转速 (RPM)
+    speed: 4800
+  - # 温度 (℃)
+    temp: 75
+    # 转速 (RPM)
+    speed: 5000
+  - # 温度 (℃)
+    temp: 80
+    # 转速 (RPM)
+    speed: 5400
+  - # 温度 (℃)
+    temp: 87
+    # 转速 (RPM)
+    speed: 5800
+  - # 温度 (℃)
+    temp: 95
+    # 转速 (RPM)
+    speed: 5800
+  - # 温度 (℃)
+    temp: 110
+    # 转速 (RPM)
+    speed: 5800
+  # 自适应学习优化 (在原曲线上叠加学习到的修正量, 不改写原曲线, 关闭即完全恢复)
+  Adaptive:
+    # 启用自适应学习优化风扇曲线
+    Enabled: false
+    # CPU 目标温度带下限 (℃): 低于此值视为转速过剩, 学习降速降噪
+    # 范围: 45 ~ 95
+    CpuTargetLow: 72
+    # CPU 目标温度带上限 (℃): 高于此值视为转速不足, 学习加转压温
+    # 范围: 50 ~ 100
+    CpuTargetHigh: 82
+    # GPU 目标温度带下限 (℃)
+    # 范围: 40 ~ 90
+    GpuTargetLow: 68
+    # GPU 目标温度带上限 (℃)
+    # 范围: 45 ~ 95
+    GpuTargetHigh: 78
+    # 相对原曲线的最大修正量 (RPM), 防止学偏 (0 = 不修正)
+    # 范围: 0 ~ 3000
+    MaxOffsetRpm: 1200
+    # 硬保护温度 (℃): 达到即满速, 且该样本不参与学习
+    # 范围: 80 ~ 105
+    HardLimitTemp: 93
+    # 学习结果落盘到 config/adaptive-fan.json
+    PersistLearning: true
+    # 学习倾向: cool=偏散热 / balanced=均衡 / quiet=偏静音
+    LearnMode: balanced
+    # 目标温度 (℃): 学习会把稳态温度收敛到这个上限附近, 调低偏散热, 调高偏静音
+    # 范围: 50 ~ 100
+    TargetTemp: 80
+    # 温度尖峰过滤: 单次采样跳变超过 12℃ 视为异常跳点, 限幅后丢弃, 避免孤立跳点干扰学习采样与曲线响应
+    SpikeFilter: true
+    # 曲线过渡平滑等级: low=灵敏(快跟) / medium=均衡 / high=平滑(慢跟, 转速变化更柔和)
+    SmoothLevel: medium
+  # THRM 双向联动 (与飞智 BS 系列散热器控制中心同步目标温度/学习倾向/曲线方案)
+  ThrmLink:
+    # 启用 THRM 双向联动 (需 THRM Core 正在运行, 本程序以管理员身份启动)
+    Enabled: false
+    # 自动开启: 程序启动时检测到本机存在 THRM Core 就直接打开联动; 关闭后仅能手动开启
+    AutoEnable: true
+    # 同步目标温度: JiaoLongControl.Adaptive.TargetTemp <-> THRM.smartControl.targetTemp
+    SyncTargetTemp: true
+    # 同步学习倾向: cool/balanced/quiet <-> cooling/balanced/quiet
+    SyncLearnMode: true
+    # 同步曲线方案: 使用双方当前激活方案的温度-转速点
+    SyncCurve: true
+    # 同步智能变频开关
+    SyncAutoControl: false
+    # 联动轮询间隔 (ms)
+    # 范围: 1000 ~ 10000
+    PollIntervalMs: 2000
+    # 冲突时的主导方: jiaolong=本机覆盖 THRM / thrm=THRM 覆盖本机
+    PreferredSource: jiaolong
+  # 当前激活的风扇曲线方案名
+  ActiveProfile: 默认
+  # 已废弃: 旧版风扇自动切换, 加载时迁移到 PowerLink 并清空
+  AutoSwitch:
+    # 启用自动切换方案 (默认关闭, 避免打扰)
+    Enabled: false
+    # 接通电源时使用的方案名 (留空或不存在时不切换)
+    AcProfile: ''
+    # 使用电池时使用的方案名 (留空或不存在时不切换)
+    BatteryProfile: ''
+  # 风扇曲线方案列表 (可新建多套, 切换即时生效)
+  Profiles:
+  - # 方案名称
+    Name: 默认
+    # CPU 温度-转速曲线
+    CpuFanCurve:
+    - # 温度 (℃)
+      temp: 30
+      # 转速 (RPM)
+      speed: 1500
+    - # 温度 (℃)
+      temp: 45
+      # 转速 (RPM)
+      speed: 1500
+    - # 温度 (℃)
+      temp: 55
+      # 转速 (RPM)
+      speed: 1500
+    - # 温度 (℃)
+      temp: 60
+      # 转速 (RPM)
+      speed: 1500
+    - # 温度 (℃)
+      temp: 65
+      # 转速 (RPM)
+      speed: 2104
+    - # 温度 (℃)
+      temp: 70
+      # 转速 (RPM)
+      speed: 2778
+    - # 温度 (℃)
+      temp: 75
+      # 转速 (RPM)
+      speed: 3158
+    - # 温度 (℃)
+      temp: 80
+      # 转速 (RPM)
+      speed: 3365
+    - # 温度 (℃)
+      temp: 86
+      # 转速 (RPM)
+      speed: 3607
+    - # 温度 (℃)
+      temp: 91
+      # 转速 (RPM)
+      speed: 3849
+    - # 温度 (℃)
+      temp: 94
+      # 转速 (RPM)
+      speed: 4828
+    - # 温度 (℃)
+      temp: 97
+      # 转速 (RPM)
+      speed: 5415
+    - # 温度 (℃)
+      temp: 100
+      # 转速 (RPM)
+      speed: 5800
+    - # 温度 (℃)
+      temp: 105
+      # 转速 (RPM)
+      speed: 5800
+    - # 温度 (℃)
+      temp: 110
+      # 转速 (RPM)
+      speed: 5800
+    # GPU 温度-转速曲线
+    GpuFanCurve:
+    - # 温度 (℃)
+      temp: 30
+      # 转速 (RPM)
+      speed: 1500
+    - # 温度 (℃)
+      temp: 45
+      # 转速 (RPM)
+      speed: 2500
+    - # 温度 (℃)
+      temp: 55
+      # 转速 (RPM)
+      speed: 2800
+    - # 温度 (℃)
+      temp: 60
+      # 转速 (RPM)
+      speed: 3000
+    - # 温度 (℃)
+      temp: 65
+      # 转速 (RPM)
+      speed: 4000
+    - # 温度 (℃)
+      temp: 70
+      # 转速 (RPM)
+      speed: 4800
+    - # 温度 (℃)
+      temp: 75
+      # 转速 (RPM)
+      speed: 5000
+    - # 温度 (℃)
+      temp: 80
+      # 转速 (RPM)
+      speed: 5400
+    - # 温度 (℃)
+      temp: 87
+      # 转速 (RPM)
+      speed: 5800
+    - # 温度 (℃)
+      temp: 95
+      # 转速 (RPM)
+      speed: 5800
+    - # 温度 (℃)
+      temp: 110
+      # 转速 (RPM)
+      speed: 5800
+Battery:
+  # 允许写入 EC 启用/修改充电阈值 (默认关闭; 关闭时只读)
+  AllowWrite: false
+  # 上次启用的充电下限 (%)
+  # 范围: 1 ~ 99
+  Low: 60
+  # 上次启用的充电上限 (%)
+  # 范围: 2 ~ 100
+  High: 80
+  # 允许高电量 (≥ 上限) 时写入阈值: 固件只停充、不主动放电; 默认关闭
+  AllowInitialDischarge: false
+  # 阈值守护: 定时回读 EC, 阈值被重启/官方控制台重置时自动按 Low/High 重新启用 (需 AllowWrite)
+  GuardEnabled: false
+Scenes:
+  # 当前场景名 (空=未使用场景)
+  ActiveScene: ''
+  # 场景列表 (名称唯一; CpuProfileId 指向 Cpu.Profiles 的 Id; GPU 0=不封顶)
+  Scenes:
+  - # 场景名称
+    Name: 游戏
+    # 应用的 CPU 档位 Id (Cpu.Profiles 中不存在时保持当前)
+    CpuProfileId: performance
+    # GPU 核心最高频率封顶 (MHz, 0=不封顶)
+    GpuClockMax: 0
+    # 显存最高频率封顶 (MHz, 0=不封顶)
+    MemoryClockMax: 0
+    # 风扇方案名 (空=不切换)
+    FanProfile: ''
+  - # 场景名称
+    Name: 均衡
+    # 应用的 CPU 档位 Id (Cpu.Profiles 中不存在时保持当前)
+    CpuProfileId: default
+    # GPU 核心最高频率封顶 (MHz, 0=不封顶)
+    GpuClockMax: 0
+    # 显存最高频率封顶 (MHz, 0=不封顶)
+    MemoryClockMax: 0
+    # 风扇方案名 (空=不切换)
+    FanProfile: ''
+  - # 场景名称
+    Name: 省电
+    # 应用的 CPU 档位 Id (Cpu.Profiles 中不存在时保持当前)
+    CpuProfileId: saving
+    # GPU 核心最高频率封顶 (MHz, 0=不封顶)
+    GpuClockMax: 1800
+    # 显存最高频率封顶 (MHz, 0=不封顶)
+    MemoryClockMax: 0
+    # 风扇方案名 (空=不切换)
+    FanProfile: ''
+PowerLink:
+  # 启用电源状态联动 (默认关闭)
+  Enabled: false
+  # 接通电源时应用的 CPU 档位 Id (空=不切换)
+  AcCpuProfileId: ''
+  # 使用电池时应用的 CPU 档位 Id (空=不切换)
+  BatteryCpuProfileId: saving
+  # 接通电源时 GPU 核心上限 (0=不封顶)
+  AcGpuClockMax: 0
+  # 使用电池时 GPU 核心上限 (0=不封顶)
+  BatteryGpuClockMax: 0
+  # 接通电源时显存上限 (0=不封顶)
+  AcMemoryClockMax: 0
+  # 使用电池时显存上限 (0=不封顶)
+  BatteryMemoryClockMax: 0
+  # 接通电源时风扇方案名 (空=不切换)
+  AcFanProfile: ''
+  # 使用电池时风扇方案名 (空=不切换)
+  BatteryFanProfile: ''
+Telemetry:
+  # 启用后台遥测记录 (内存环形缓冲, 不写磁盘)
+  Enabled: true
+  # 采样间隔 (ms)
+  # 范围: 1000 ~ 10000
+  IntervalMs: 2000
+  # 最多保留采样点数 (2s 一点约 2 小时)
+  # 范围: 100 ~ 7200
+  Capacity: 3600
+TempAlert:
+  # 启用温度预警 (后台每 2 秒检查各部件温度, 超阈值记录历史并可弹 OSD)
+  Enabled: true
+  # CPU 温度预警阈值 (°C)
+  # 范围: 40 ~ 130
+  CpuLimit: 95
+  # GPU 温度预警阈值 (°C)
+  # 范围: 40 ~ 130
+  GpuLimit: 87
+  # CPU 供电 VRM (VDDCR_VDD) 温度预警阈值 (°C)
+  # 范围: 40 ~ 130
+  VrmLimit: 95
+  # 硬盘 (SMART 复合温度) 预警阈值 (°C)
+  # 范围: 40 ~ 130
+  SsdLimit: 80
+  # 恢复回差 (°C): 降到 阈值-回差 以下才结束本次预警
+  # 范围: 0 ~ 20
+  Hysteresis: 5
+  # 预警触发时显示 OSD 提示 (需 OSD 已启用)
+  OsdEnabled: true
+Smu:
+  # STAPM限制 (W)
+  StapmLimit: 0
+  # STAPM时间 (s)
+  StapmTime: 0
+  # 快速功耗限制 (W)
+  FastLimit: 0
+  # 慢速功耗限制 (W)
+  SlowLimit: 0
+  # 慢速功耗时间 (s)
+  SlowTime: 0
+  # PPT限制 (RSMU, W)
+  PptLimitRsmu: 0
+  # VRM电流 MP1 (A)
+  VrmCurrentMp1: 0
+  # VRM电流 RSMU (A)
+  VrmCurrentRsmu: 0
+  # EDC限制 MP1 (A)
+  EdcLimitMp1: 0
+  # EDC限制 RSMU (A)
+  EdcLimitRsmu: 0
+  # 温度限制 MP1 (℃)
+  TempLimitMp1: 0
+  # 温度限制 RSMU (℃)
+  TempLimitRsmu: 0
+  # PBO Scalar
+  PboScalar: 0
+  # 超频频率 (MHz)
+  OcClk: 0
+  # 超频电压 (mV)
+  OcVolt: 0
+  # Curve Optimizer All (负值为降压)
+  CurveOptimizerAll: 0
+  # Curve Optimizer 分核偏移 (负值为降压, 索引=核心号)
+  CurveOptimizerPerCore: []
+  # 开机自动应用的 SMU 字段名列表 (在 Ryzen SMU 页勾选「开机」生成; 值为 0 的项跳过不写入)
+  BootApplyItems: []
+Osd:
+  # 启用 OSD 屏幕显示 (音量/锁定键由键盘事件触发)
+  Enabled: true
+  # 显示项目: 音量指示
+  ShowVolume: true
+  # 显示项目: 大写/数字/滚动锁定
+  ShowLockKeys: true
+  # 显示项目: 键盘背光档位 (软件内调整时触发)
+  ShowKeyboardBacklight: true
+  # 显示项目: 性能模式切换 (软件内切换时触发)
+  ShowPerformanceMode: true
+  # 模式切换 OSD 附带 CPU/GPU 温度与风扇转速
+  ShowPerfTelemetry: true
+  # 显示项目: 功能键(Fn)锁定 (轮询EC检测)
+  ShowFnLock: true
+  # 显示项目: 触摸板锁定 (轮询EC检测)
+  ShowTouchpad: true
+  # 显示项目: 媒体播放提示 (系统有程序开始播放音乐或切歌时显示曲名与歌手)
+  ShowMedia: true
+  # 屏蔽 Windows 原生音量弹窗 (接管音量键: 由本程序调整音量并显示自绘 OSD, 需「启用 OSD」开启)
+  SuppressNativeVolumeOsd: false
+  # EC 状态轮询间隔 (ms, 事件通道不可用时的兜底)
+  # 范围: 500 ~ 5000
+  PollIntervalMs: 1000
+  # 出入场动画时长 (ms, 入场展开与出场收圆各占此时长)
+  # 范围: 200 ~ 3000
+  AnimationMs: 480
+  # OSD 显示时长 (ms, 完全展开后的驻留时间)
+  # 范围: 500 ~ 5000
+  DurationMs: 2000
+  # 显示位置: TopCenter / BottomCenter / Custom
+  Position: TopCenter
+  # 自定义位置水平百分比 (胶囊在主屏工作区可移动行程的 0~100%, Position=Custom 时生效)
+  # 范围: 0 ~ 100
+  CustomX: 50
+  # 自定义位置垂直百分比 (胶囊在主屏工作区可移动行程的 0~100%, Position=Custom 时生效)
+  # 范围: 0 ~ 100
+  CustomY: 8
+  # 面板不透明度 (%)
+  # 范围: 30 ~ 100
+  Opacity: 90
+  # 界面缩放 (%)
+  # 范围: 100 ~ 200
+  Scale: 150

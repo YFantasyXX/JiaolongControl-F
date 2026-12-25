@@ -2,7 +2,7 @@
 """生成 Inno Setup 品牌向导图 (纯标准库, 无需 Pillow):
   installer-assets/wizard-side.bmp   164x314 左侧竖幅
   installer-assets/wizard-small.bmp  55x55   右上角标
-图标取自 Server/Resources/Icons/app.ico 内嵌 256x256 PNG 帧。
+图标取自 jiaolong-ice/icons/icon.ico 内嵌 256x256 PNG 帧，版本取自 JiaoLongControl/VERSION。
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -11,8 +11,17 @@ import struct
 import zlib
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-ICO = os.path.join(ROOT, "..", "JiaoLongControl", "Server", "Resources", "Icons", "app.ico")
+ICO = os.path.join(ROOT, "..", "JiaoLongControl", "rust", "crates", "jiaolong-ice", "icons", "icon.ico")
+VERSION_FILE = os.path.join(ROOT, "..", "JiaoLongControl", "VERSION")
 OUT = os.path.join(ROOT, "installer-assets")
+
+
+def read_version():
+    try:
+        with open(VERSION_FILE, encoding="utf-8-sig") as f:
+            return f.read().strip().lstrip("vV")
+    except OSError:
+        return ""
 
 
 def read_ico_png(path):
@@ -205,6 +214,34 @@ class Canvas:
             col = [c0[i] + (c1[i] - c0[i]) * t for i in range(3)]
             p[0], p[1], p[2] = col
 
+    def round_rect(self, x0, y0, x1, y1, rad, fill, alpha=255, border=None, border_alpha=255, bw=1.0):
+        """抗锯齿圆角矩形：纯色填充 + 可选描边。坐标为像素。"""
+        r, g, b = fill
+        for y in range(max(0, int(y0)), min(self.h, int(y1) + 1)):
+            cy = y + 0.5
+            for x in range(max(0, int(x0)), min(self.w, int(x1) + 1)):
+                cx = x + 0.5
+                # 到圆角矩形边界的距离（正数在内）
+                dx = max(x0 + rad - cx, cx - (x1 - rad), 0.0)
+                dy = max(y0 + rad - cy, cy - (y1 - rad), 0.0)
+                dist = (dx * dx + dy * dy) ** 0.5
+                cov = max(0.0, min(1.0, rad - dist + 0.5))
+                inside_rect = (x0 - 0.5 <= cx <= x1 + 0.5) and (y0 - 0.5 <= cy <= y1 + 0.5)
+                if not inside_rect:
+                    continue
+                if cov <= 0:
+                    continue
+                if border is not None:
+                    # 描边：外缘 bw 像素
+                    inner = max(0.0, min(1.0, rad - (dist + bw) + 0.5))
+                    edge = max(0.0, cov - inner)
+                    if edge > 0:
+                        self.blend_rgba(x, y, border[0], border[1], border[2], int(border_alpha * edge))
+                    if inner > 0:
+                        self.blend_rgba(x, y, r, g, b, int(alpha * inner))
+                else:
+                    self.blend_rgba(x, y, r, g, b, int(alpha * cov))
+
     def blend_rgba(self, x, y, r, g, b, a):
         if not (0 <= x < self.w and 0 <= y < self.h) or a <= 0:
             return
@@ -232,6 +269,7 @@ class Canvas:
 
     def draw_text(self, text, cy, px, color, bold=False, face="Segoe UI", alpha=255):
         """用 GDI 把白字画进 32bpp DIB, 以亮度当 alpha 掩码混到画布 (无需 Pillow)。"""
+        px = int(round(px))
         w, h, mask = text_mask(text, px, bold, face)
         ox = (self.w - w) // 2
         for y in range(h):
@@ -283,37 +321,50 @@ def save_bmp32(path, w, h, rgba_rows):
 def main():
     os.makedirs(OUT, exist_ok=True)
     icon = decode_png(read_ico_png(ICO))
+    version = read_version()
 
     # 4x 超采样: Inno Setup 会按系统 DPI 缩放向导图, 直接生成 164x314 在 125%/150% 缩放下文字会发虚。
     # 生成 4 倍分辨率让 Inno 缩小显示, 各 DPI 下文字保持锐利。
     S = 4
     sc = lambda v: v * S
+    CN = "Microsoft YaHei UI"
 
-    # 左侧 164x314 (逻辑尺寸) -> S 倍像素
+    # ---------- 左侧竖幅 164x314 ----------
     c = Canvas(sc(164), sc(314))
-    c.fill_vgrad((13, 16, 37), (7, 11, 28))
-    c.glow(sc(120), sc(10), sc(150), (138, 43, 226), 0.42)
-    c.glow(sc(10), sc(290), sc(140), (59, 130, 246), 0.30)
-    # 顶部渐变亮线
-    c.hline(sc(0), 0, sc(164), (139, 92, 246), (59, 130, 246))
+    c.fill_vgrad((11, 14, 31), (6, 8, 16))
+    c.glow(sc(142), sc(6), sc(128), (139, 92, 246), 0.38)
+    c.glow(sc(0), sc(310), sc(128), (59, 130, 246), 0.26)
+    c.glow(sc(82), sc(84), sc(78), (139, 92, 246), 0.20)
+    # 顶部细渐变亮线
+    c.hline(sc(0), 0, sc(164), (167, 139, 250), (59, 130, 246))
     c.hline(sc(1), 0, sc(164), (110, 72, 200), (46, 105, 200))
-    c.hline(sc(2), 0, sc(164), (40, 28, 80), (22, 45, 90))
-    # 图标柔和底光 + 圆角图标
-    c.glow(sc(82), sc(104), sc(66), (167, 139, 250), 0.22)
-    c.draw_icon(icon, sc(38), sc(60), sc(88), radius=sc(18))
-    # 标题 / 副标题 (GDI 渲染灰度掩码)
-    c.draw_text("JiaoLong", sc(176), sc(22), (255, 255, 255), bold=True)
-    c.draw_text("Control-F", sc(205), sc(16), (196, 181, 253))
-    # 分隔亮线 (紫色 -> 蓝色)
-    c.hline(sc(240), sc(50), sc(82), (139, 92, 246), (59, 130, 246))
-    c.hline(sc(240), sc(82), sc(114), (59, 130, 246), (139, 92, 246))
-    c.draw_text("FAN & THERMAL CONTROL", sc(256), sc(9), (165, 180, 202))
-    c.draw_text("YFantasyXX", sc(282), sc(10), (120, 134, 158), alpha=220)
-    # 底部细线装饰
-    c.hline(sc(298), sc(16), sc(148), (30, 36, 66), (16, 20, 40))
+    c.hline(sc(2), 0, sc(164), (30, 24, 62), (18, 32, 70))
+
+    # 应用图标：圆角 + 柔和底光 + 细描边
+    c.round_rect(sc(39), sc(43), sc(125), sc(129), sc(20), (139, 92, 246), alpha=0, border=(167, 139, 250), border_alpha=90, bw=sc(1.0))
+    c.draw_icon(icon, sc(40), sc(44), sc(84), radius=sc(19))
+
+    # 标题
+    c.draw_text("JiaoLong", sc(137), sc(22), (255, 255, 255), bold=True, face="Segoe UI")
+    c.draw_text("Control", sc(166), sc(15), (196, 181, 253), bold=False, face="Segoe UI")
+    # 渐变分隔线
+    c.hline(sc(190), sc(54), sc(82), (139, 92, 246), (59, 130, 246))
+    c.hline(sc(190), sc(82), sc(110), (59, 130, 246), (139, 92, 246))
+    # 中文标语
+    c.draw_text("硬件调校 · 散热控制", sc(204), sc(9), (176, 190, 214), bold=True, face=CN)
+    c.draw_text("Ryzen SMU · EC · RGB", sc(220), sc(8), (124, 138, 163), face="Segoe UI")
+
+    # 版本胶囊
+    if version:
+        c.round_rect(sc(47), sc(242), sc(117), sc(263), sc(10), (139, 92, 246), alpha=42,
+                     border=(167, 139, 250), border_alpha=120, bw=sc(0.8))
+        c.draw_text("v" + version, sc(247), sc(8.5), (214, 205, 255), face="Segoe UI")
+    # 底部品牌与细线
+    c.hline(sc(282), sc(20), sc(144), (28, 34, 62), (14, 18, 36))
+    c.draw_text("YFantasyXX", sc(292), sc(8.5), (118, 132, 156), alpha=225, face="Segoe UI")
     c.save_bmp(os.path.join(OUT, "wizard-side.bmp"))
 
-    # 右上 55x55: 透明底 32 位 BMP + 圆角图标, 随向导页眉深浅主题自适应
+    # ---------- 右上角标 55x55: 透明底 32 位 BMP + 圆角图标 ----------
     size = sc(55)
     icon_px = sc(45)
     ico = resize(icon, icon_px, icon_px)
@@ -332,7 +383,7 @@ def main():
             if aa > 0:
                 rows[pad + y][pad + x] = (r, g, b, aa)
     save_bmp32(os.path.join(OUT, "wizard-small.bmp"), size, size, rows)
-    print("ok", os.listdir(OUT))
+    print("ok", version, os.listdir(OUT))
 
 
 if __name__ == "__main__":

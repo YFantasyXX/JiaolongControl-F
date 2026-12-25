@@ -1,0 +1,21 @@
+[package]
+name = "jiaolong-desktop"
+version = "10.21.16"
+description = "JiaoLong Control Tauri host"
+edition = "2021"
+build = "build.rs"
+
+[[bin]]
+name = "JiaoLongControl"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "custom-protocol"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiaolongd = { path = "../jiaolongd" }
+jlc-hw = { path = "../jlc-hw" }

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    发布 GitHub Release: 建 tag/Release 并上传 dist 下三个产物。
+    发布 GitHub Release: 建 tag/Release 并上传 dist 下全部产物（full/update zip、Setup.exe、SHA256SUMS 清单）。
 
 .DESCRIPTION
     凭据来源 (按顺序):
@@ -12,7 +12,7 @@
     uploads.github.com, 不用 gh CLI 的 device flow。
 
 .PARAMETER Version
-    版本号, 默认读 csproj 的 AppVersion。
+    版本号, 默认读 JiaoLongControl/VERSION。
 
 .PARAMETER NotesFile
     Release 说明文件, 默认 dist/RELEASE-NOTES-v{版本}.md, 不存在时用占位文本。
@@ -35,7 +35,7 @@ $ProgressPreference = "SilentlyContinue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $workspace = Split-Path -Parent $repoRoot
-$project = Join-Path $repoRoot "JiaoLongControl/JiaoLongControl.csproj"
+$versionFile = Join-Path $repoRoot "JiaoLongControl/VERSION"
 $distDir = Join-Path $workspace "dist"
 
 $owner = "YFantasyXX"
@@ -43,7 +43,7 @@ $repo = "JiaolongControl-F"
 $target = "windows/X86-64"
 
 if (-not $Version) {
-    $Version = (Select-String -Path $project -Pattern '<AppVersion>([^<]+)</AppVersion>').Matches[0].Groups[1].Value
+    $Version = (Get-Content $versionFile -Raw).Trim().TrimStart('v', 'V')
 }
 if (-not $Version) { throw "读不到版本号" }
 $tag = "v$Version"
@@ -87,10 +87,12 @@ function Invoke-GitHubJson {
 }
 
 # ---------- 校验产物 ----------
+# SHA256SUMS 清单必须随 Release 上传：Atom 回退路径（API 无 digest 时）与客户端更新校验都靠它解析校验值
 $assets = @(
     "JiaoLongControl-v$Version-full.zip",
     "JiaoLongControl-v$Version-update.zip",
-    "JiaoLongControl-v${Version}_Setup.exe"
+    "JiaoLongControl-v${Version}_Setup.exe",
+    "SHA256SUMS-v$Version.txt"
 ) | ForEach-Object { Join-Path $distDir $_ }
 
 $missing = $assets | Where-Object { -not (Test-Path $_) }
@@ -167,15 +169,27 @@ foreach ($path in $assets) {
     $size = (Get-Item $path).Length
 
     if ($current.ContainsKey($name)) {
-        if ($current[$name].size -eq $size) {
+        $same = ($current[$name].size -eq $size)
+        # 体积相同也可能是不同内容（如 SHA256SUMS 清单长度恰好一致），有 digest 时按 SHA256 复核
+        if ($same -and $current[$name].digest) {
+            $localDigest = "sha256:" + (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            $same = ($current[$name].digest.ToString().ToLowerInvariant() -eq $localDigest)
+        }
+        if ($same) {
             Write-Host "      $name 已是最新 ($([math]::Round($size/1MB,2)) MB)" -ForegroundColor DarkGray
             continue
         }
         Invoke-RestMethod -Uri "$apiBase/releases/assets/$($current[$name].id)" -Headers $headers -Method Delete
-        Write-Host "      $name 旧版本已删除, 重新上传" -ForegroundColor DarkGray
+        Write-Host "      $name 旧版本内容已变化或已删除, 重新上传" -ForegroundColor DarkGray
     }
 
-    $ctype = if ($name -like "*_Setup.exe") { "application/vnd.microsoft.portable-executable" } else { "application/zip" }
+    $ctype = if ($name -like "*_Setup.exe") {
+        "application/vnd.microsoft.portable-executable"
+    }
+    elseif ($name -like "SHA256SUMS-*.txt") {
+        "text/plain; charset=utf-8"
+    }
+    else { "application/zip" }
     # 附件几十 MB, 网络抖动会偶发失败; 重试两次并对比 digest
     $uploaded = $null
     for ($try = 1; $try -le 3; $try++) {

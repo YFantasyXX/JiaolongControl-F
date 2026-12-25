@@ -157,32 +157,48 @@
 
 ## 六、发布方式（三个包）
 
+> v77 起宿主改为 **Tauri 2（Rust）**，打包链路已整体重写：不再有 `dotnet publish`，
+> 产物来自 `cargo build --release`。命令与产物见下表。
+
 发版时执行：
 
 ```powershell
-# 只打包（发布目录已是最新）
+# 只打包（target/release 已是最新）
 ./tools/pack-release.ps1 -Installer
-# 先编译再打包（本地没装 SDK 时用工作区里那份）
-./tools/pack-release.ps1 -Build -Installer -DotnetRoot ../tools/dotnet8
+# 先编译 Rust 宿主再打包
+./tools/pack-release.ps1 -Build -Installer
+# 连带重建 Vue 前端
+./tools/pack-release.ps1 -Build -Frontend -Installer
 ```
 
 产物在 `dist/`：
 
 | 包 | 内容 | 用途 |
 |---|---|---|
-| `JiaoLongControl-v{版本}-full.zip` | publish 全量（**自包含，约 74MB**） | 首次安装、换机、跨版本升级 |
-| `JiaoLongControl-v{版本}-update.zip` | 排除 `config/`、`*.pdb`、`*.xml`、`*.log` | 覆盖到旧版本目录，**不会动你的配置与学习数据** |
-| `JiaoLongControl-v{版本}_Setup.exe` | Inno Setup 安装包（简体中文向导，约 56MB） | 双击安装；**也是自动更新唯一认的格式** |
+| `JiaoLongControl-v{版本}-full.zip` | staging 全量（主程序 + WebView2Loader.dll + jlcctl + Drivers，**约 6MB**） | 首次安装、换机、跨版本升级 |
+| `JiaoLongControl-v{版本}-update.zip` | 排除 `config/`、`*.pdb`、`WebView2UserData/` | 覆盖到旧版本目录，**不会动你的配置与学习数据** |
+| `JiaoLongControl-v{版本}_Setup.exe` | Inno Setup 安装包（简体中文向导，**约 7MB**） | 双击安装；**也是自动更新唯一认的格式** |
 | `SHA256SUMS-v{版本}.txt` | 三个产物的 SHA256 与体积 | 校验下载完整性 |
+
+> 相比 WPF 自包含发布（约 74MB），Tauri 版体积降到约 6MB —— 单文件 Rust 可执行文件 +
+> 内嵌前端资源，不再携带整套 .NET 运行时。
+
+staging 目录（`dist/stage-tauri/`）结构：
+
+```
+JiaoLongControl.exe        主程序（Vue 前端已 embed 进 exe）
+WebView2Loader.dll         WebView2 加载器（GNU 目标动态链接，必须随 exe 发布）
+jlcctl.exe                 命令行工具（直接调用 jlc-hw 库）
+Drivers\Blding\*           EC 内核驱动（dll + sys）
+Drivers\PawnIO\*           PawnIO SMU 固件
+```
 
 约定：
 
-- **自包含发布**：`RuntimeIdentifier=win-x64` + `SelfContained=true`，运行时随包携带，目标机器**不需要预装 .NET 8 桌面运行时**。代价是体积从 16MB 涨到 74MB —— 框架依赖型会被 apphost 拦下并弹 "You must install or update .NET"，对解压即用的工具不可接受
 - **update 包与安装包都不含 `config/`**，覆盖 / 升级安装不会覆盖 `config.yaml` 与 `adaptive-fan.json`，卸载时也不删
 - 安装包语言：`tools/lang/ChineseSimplified.isl`（来自 issrc 官方仓库），单语言 → 不弹语言选择框，直接进中文向导
-- 安装包文件名必须以 `_Setup.exe` 结尾 —— 这是 `InnoUpdater` 匹配 Release 附件的规则
-
-编译安装包需要 Inno Setup（脚本在 `tools/installer.iss`）：
+- 安装包文件名必须以 `_Setup.exe` 结尾 —— 这是更新器匹配 Release 附件的规则
+- 编译安装包需要 Inno Setup（脚本在 `tools/installer.iss`）：
 
 ```powershell
 winget install JRSoftware.InnoSetup --scope user
@@ -270,3 +286,506 @@ powershell -ExecutionPolicy Bypass -File tools\sync-upstream.ps1 -Merge -AlignVe
 - 界面栏目改为固定顺序，仅保留显示开关；固定入口（主页/常规设置/系统设置）不参与开关
 - 修复：GPU 曲线截断、GPU 页取消草稿、CPU 应用校验、powercfg 死锁/超时、场景/联动误写 GPU 配置、逐核幽灵卡片、浅色主题对比度/弹窗文字、侧边栏图标居中、安装向导高 DPI 模糊、窗口白边、WebView2 冷启动慢、遥测空导出
 - 移除：WMI 极速散热、Win 键/刷新率/飞行模式 OSD（本机不支持）
+
+## 十、Rust 后端首版（Part 1–3，未接入现有界面）
+
+位置：`JiaoLongControl/rust/`（Cargo workspace，edition 2021，GNU 目标；便携工具链在 `tools/rust`）。
+本版只新增 Rust 代码，**未改动任何现有 C#/Vue 文件**，也尚未被 WPF 应用引用（接入属 Part 4）。
+
+- `crates/jlc-hw`（库）：
+  - `win.rs` 原始 FFI（kernel32/advapi32/ntdll）、注册表读取、动态库加载、管理员判断、命名互斥量、本地时间
+  - `cpu.rs` 逐核使用率（`NtQuerySystemInformation` SystemProcessorPerformanceInformation + SMT 两两合并）、平均频率（`CallNtPowerInformation` ProcessorInformation）、BIOS 型号/基频
+  - `sys.rs` 内存（GlobalMemoryStatusEx）、电源（GetSystemPowerStatus）、运行时间
+  - `nvml.rs` 运行时加载 nvml.dll：名称/驱动/显存/占用/频率/温度/功耗/上限/风扇%/PState/节流/PCIe/最大频率 + 锁频/锁显存；`PowerManagementLimit` 不可用时回退 `EnforcedPowerLimit`
+  - `ec.rs` Blding64 端口 FFI + EC 通道（0x4E/0x4F）+ KBC 0x92 读事务 + TSR6..TSR9（0x841C..0x841F）+ 白名单 KBC 写
+  - `pawnio.rs` + `smu.rs` PawnIO 动态加载与 RyzenSMU 模块执行：PMTable（0xB8/0xBC）SVI3 三轨 VRM 温度（1.5s 缓存、`Global\Access_PCI` 互斥）；AM5 SMU 邮箱写指令（STAPM/FAST/SLOW/PPT/温度墙）
+  - `config.rs` config.yaml 子集（Cpu/Gpu/Fan/Scenes/PowerLink/Telemetry/TempAlert，PascalCase，缺省兜底）
+  - `snapshot.rs` 对齐 `SensorController.GetSnapshot` 的字段结构
+  - `control.rs` GPU 封顶（NVML，0=不封顶）、GPU 锁频/显存、powercfg 最大频率/睿频、场景与电源联动应用流程（对齐 ProfileApplier，不改写 cfg.Gpu）
+- `crates/jlcctl`：命令行 `snapshot | vrm | ec | lock-gpu | reset-gpu | lock-mem | reset-mem | cpu-max | turbo | cpu-profile | scene | power | smu`
+- `crates/jiaolongd`：本地 TCP `127.0.0.1:48610` 换行 JSON-RPC（`{id, Success, Message, Data}`）；方法名对齐 Bridge：`System.Ping`、`Sensor.GetSnapshot`、`NvidiaGpu.LockGpuClockRange/ResetGpuClock/LockMemoryClockRange/ResetMemoryClock`、`Power.SetCPUMaxFrequency/EnableTurbo/DisableTurbo`、`Scene.Apply`、`PowerLink.Apply`、`Config.Get/Reload`、`Telemetry.GetHistory/Clear`、`TempAlert.GetState/ClearHistory`；后台线程每 2s 采样写遥测环形缓冲、温度预警（阈值+回差，内存历史）、电源状态变化触发联动、轮询 `config/cli-command.txt`（scene/cpu/fan/power）
+
+已实测（普通权限）：`jlcctl snapshot`（CPU 12 核 24 线程、EC TSR6 温度、平均频率、逐核负载、RTX 4070 NVML 全部读数+功耗上限 128.8W、内存/电源）、`jlcctl ec`、`jiaolongd` 的 Ping/Snapshot/Telemetry/TempAlert/Config RPC。
+权限限制：NVML 锁频写操作返回 code 4 Insufficient Permissions；`pawnio_open` 非管理员返回 0x80070005（VRM 真实读数需管理员验证）。
+
+尚未移植（后续迭代）：CPU 功耗墙/温度墙（现版走固件 WMI MiInterface，不是 SMU）、风扇读写与 AutoFan 曲线接管、LHM 等价项（逐核温度、封装功耗、电压、CCD、SSD 温度）、WMI 内存条/物理硬盘/电池健康、GPU 风扇 RPM、OSD/预警落盘/CSV 导出。
+
+### Rust 后端完善（第二轮，仍属 Part 1–3，未接入界面）
+
+新增/补齐（仍全部在 `JiaoLongControl/rust/`，未改 C#/Vue）：
+
+- `wmi.rs`（新）：零依赖 WMI COM 客户端（`ole32`/`oleaut32` FFI，手写虚表调用）
+  - `Wmi::connect(namespace)` → `ExecQuery` → 枚举 → 按列 `IWbemClassObject::Get` 解码 VARIANT（BSTR/I4/UI4/UI8/R8/BOOL/SAFEARRAY(UI1) 等）
+  - `call_mi(in_data)`：查询 `MICommonInterface` 实例取 `InstanceName` → `GetObject("MICommonInterface")` 取 `GetMethod("MiInterface")` 入参签名 → `SpawnInstance` + `Put(InData = SAFEARRAY(UI1), CimType 0x2011)` → `ExecMethod` → 读 `OutData`
+  - **踩坑记录（重要）**：`IWbemServices` 虚表 `ExecQuery` = 20（中间有 PutClass/DeleteClass/CreateClassEnum/PutInstance 等 8 个类操作，按旧文档写成 14 会调到 PutInstance 直接崩）；`IWbemClassObject` 的 `Get=4, Put=5, SpawnInstance=15, GetMethod=19`；SDK 10.0.26100 头文件里 `IWbemClassObject` 没有 `Invoke`，改用 `IWbemServices::ExecMethod`（虚表 24）；`ConnectServer` 后必须 `CoSetProxyBlanket(RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, CALL, IMPERSONATE, EOAC_NONE)`，否则本机 WMI 调用返回 `WBEM_E_ACCESS_DENIED (0x80041003)`
+- `firmware.rs`（新）：`MiInterface` 固件 EC 方法（32 字节缓冲 `[1]=250读/251写, [3]=方法名`）
+  - 读 CPU/GPU 风扇转速（方法 13：`[4..8]` 小端 → GPU/CPU RPM）、极速散热开关读写（方法 20）
+  - 写 CPU 功耗墙：`CPUPower`（方法 23）`[4]=2 长期 / 3 短期 / 4 温度墙`，`[5]=值`
+  - 无权限（非管理员）时返回带「需要管理员权限（固件 EC 方法 MICommonInterface）」前缀的错误
+- `ec.rs` 扩充：
+  - EC RAM 写白名单 `0x1060 | 0xC83C | 0xC83D | 0xB20`；`set_cpu_fan_byte`(0xC83C + 0xB20 bit1)、`set_gpu_fan_byte`(0xC83D + 0xB20 bit3)、`reset_fan_speed`(GPU→CPU→清 0xB20)（对齐 Blding64）
+  - `charge_summary()` 读 0x83C0/0x8370/0x83A1/0x83A2（对齐 BatteryController.GetChargeSummaryCached）
+- `hwinfo.rs`（新）：WMI 只读硬件信息（与现版 SensorController/BatteryController 口径一致）
+  - 内存条（Win32_PhysicalMemory，SMBIOSMemoryType 映射 DDR4/DDR5…，5 分钟缓存）
+  - 物理硬盘（Win32_DiskDrive，5 分钟缓存）
+  - 电池健康（BatteryStaticData / BatteryFullChargedCapacity / BatteryCycleCount / BatteryStatus；5s 缓存；运行内满充容量取最高值）
+- `sys.rs`：`logical_disks()`（GetLogicalDriveStringsW/GetDriveTypeW/GetDiskFreeSpaceExW/GetVolumeInformationW，对齐 DriveInfo 固定盘）
+- `nvml.rs`：新增 `nvmlDeviceGetFanSpeedRPM`（动态导出，旧驱动缺失时忽略）
+- `snapshot.rs`：补齐 `Fans`（EC Rpm）、`ChargeThreshold`、`MemoryModules`、`PhysicalDisks`、`BatteryHealth`、`Storage.Disks`、`Gpu.FanRpm`（优先 EC RPM，其次 NVML RPM）
+- `control.rs`：
+  - `apply_cpu_profile` 与现版 ProfileApplier.ApplyCpu 对齐：先写 PL1/PL2/温度墙（固件 EC 方法；失败仅告警不中断），再 powercfg 最大频率 + 睿频
+  - `set_fan_speed_byte(speed)`（= 前端 RPM/100；先关极速散热，再写 GPU/CPU 风扇 + mask）、`set_fan_speed_rpm(rpm)`、`remove_fan_speed()`
+- `crates/jiaolongd`：
+  - 新 RPC：`CPU.SetCpuLongPower` / `CPU.SetCpuShortPower` / `CPU.SetCPUTempWall` / `CPU.GetCPUThermometer` / `CPU.GetCpuUsage` / `CPU.GetCpuFrequency`、`Fan.GetLockState` / `Fan.GetFanSpeed` / `Fan.SetFanSpeed` / `Fan.RemoveFanSpeed`、`Battery.GetHealth`、`SystemInfo.GetStorageInfo` / `SystemInfo.GetPowerStatus`
+  - 温度预警历史落盘 `config/temp-alert-history.json`（含进行中事件；启动加载时把 `EndedAt==0` 的记录按 `StartedAt` 收尾；`TempAlert.ClearHistory` 写回 `[]`）
+  - 遥测样本 `Soc` 填电池百分比、`CpuFan` 填 EC RPM、`GpuFan` 优先 EC/NVML RPM
+- `crates/jlcctl`：新增 `fans | fan-speed <rpm> | fan-reset | power-long <w> | power-short <w> | temp-wall <c> | battery | storage`
+
+已实测（普通权限）：`jlcctl storage`（4 个分区、2×16G DDR5 内存条、YMTC/KIOXIA 两块硬盘）、`jlcctl battery`（设计 59990 / 满充 58410 mWh / 健康 97% / 循环 18 次 / 15.4V / 在线）、`snapshot` 新增字段均可读（充电阈值 Enabled 60–80、VRM 仍因 `pawnio_open` 0x80070005 不可读）；`jiaolongd` 新 RPC 全部通过（Battery/Storage/Power/Fan.GetLockState、Fan.SetFanSpeed→RemoveFanSpeed 实测能写 EC 并交还、预警历史文件生成与清空）；`cargo build --release` 无警告（`jiaolongd.exe` 881KB、`jlcctl.exe` 763KB，共约 4.7k 行）。
+权限限制（本会话无管理员）：`MICommonInterface` 查询返回 0x80041003（`fans`/`fan-speed`/`power-*`/`temp-wall` 的真机写入待管理员实测），`apply_cpu_profile` 的 PL1/PL2/温度墙只会在管理员下生效（非管理员时仅告警继续设频率/睿频）。
+
+### Rust 后端完善（第三轮：AutoFan 曲线接管 + 自适应学习）
+
+新增 `rust/crates/jlc-hw/src/autofan.rs`（约 1.1k 行，含 3 个单元测试），逐行移植 C# `AutoFanControl.cs` / `AdaptiveFanCurve.cs` / `AdaptiveFanStore.cs`：
+
+- `AdaptiveFanCurve`：40~116℃ 每 2℃ 共 38 分箱学习「压住目标带所需转速」；稳态判定（15s 窗口极差 ≤1.5℃、首尾漂移 ≤0.75℃、持续 ≥30s）、带内试探降噪（惩罚次数、180s 过温回补封锁、每箱试探时间戳）、加转/降转静默期（过热 8s/20s、降温 12s、学习间隔 4s）、步长限幅（+200/-70 RPM）、斜率约束 ±500 RPM、派生邻箱（Samples=0 不计数、单调化）、`import/export bins`、`snapshot`（TargetLow/High/MaxOffset/HardLimit/Bins/LearnedBinCount/TotalSamples/LastUpdateUtc/Maturity/CurrentOffsetRpm）。
+- `AutoFan`：1s 周期控制线程（可中断 sleep + stop 标志）；温度取自 EC TSR6 + NVML；尖峰限幅 ±12℃ + EMA（SmoothLevel low/medium/high → alphaUp 0.60/0.35/0.15、alphaDown 0.12/0.05/0.03）；曲线插值（`active_profile` 回退第一个）；`FanCurveMerge` 合并模式 / 非合并共享热管 0.85 联动；自适应偏移叠加与硬保护满速（68）；爬坡限速 +800/-150 RPM/s 写 EC `0xC83C/0xC83D`；学习落盘 `config/adaptive-fan.json`（`{Version:1,Cpu:[],Gpu:[]}`，临时文件改名，Stop/120s 定时，Reset 删除文件）。
+- `config.rs`：`FanSection.Adaptive`（`AdaptiveFanSection` 全字段默认值对齐 C#）+ `Config::active_fan_profile()`。
+- `win.rs`：`WinSystemTime`、`FileTimeToLocalFileTime/FileTimeToSystemTime`、`format_local_datetime(unix_ms) -> "yyyy-MM-dd HH:mm:ss"`（LastUpdateUtc 用本地时间）。
+- `jiaolongd`：`Inner.autofan: Arc<AutoFan>`；新增 RPC `AutoFan.Start / Stop / IsRunning / GetAdaptiveState / ResetAdaptive`；Start 成功清 `fan_locked`（对齐 `FanController.ClearManualLock`）；控制循环通过闭包读 `state.cfg`（实时配置），RPC 中先克隆 `Arc<AutoFan>` / `cfg` 再放锁，避免与线程回读配置互锁。
+- `jlcctl`：新增 `adaptive-state`（打印学习快照）、`autofan [seconds]`（测试：运行控制循环 N 秒打印每拍 CPU/GPU 施加字节与转速，结束后 `remove_fan_speed` 交还 EC）。
+
+已验证：
+- `cargo test -p jlc-hw --lib autofan` 3/3 通过（曲线插值、稳态过热学习产生正偏移并计入箱/派生箱样本 0、导入导出与插值/不外推）。
+- 实机（普通权限）：`JLC_CONFIG=tmpcfg jlcctl autofan 4` 正常施加 CPU/GPU 1500 RPM（57℃/35℃ 曲线段），停止后交还 EC；`adaptive-fan.json` 生成 `{"Version":1,"Cpu":[],"Gpu":[]}`。
+- `jiaolongd` RPC 全通过：IsRunning→false；GetAdaptiveState（Enabled/MaxOffset 1200/CPU 70-80/GPU 66-76/HardLimit 99）；SetFanSpeed→Locked true；Start→Locked false、重复 Start 返回运行中、2.6s 后 IsRunning true；Stop/ResetAdaptive（删除落盘）；RemoveFanSpeed 收尾。
+- `cargo build --release` 无警告：`jiaolongd.exe` 941KB、`jlcctl.exe` 852KB；Rust 合计 6342 行（15 个 .rs）。未 commit 未推送。
+
+### Rust 后端完善（第四轮：核心能力全量移植 + 性能极限优化）
+
+**配置安全**
+- `config.rs`：`Config` 加 `#[serde(flatten)] extra: serde_yaml::Value`，未建模节（Version/App/Battery/Smu/Osd/ThrmLink/Keyboard 等）原样保留并回写；`Config::normalize()` 对齐 C# NormalizeCpuProfiles/NormalizeScenes；`active_fan_profile_ref()` 借用零克隆。
+- 单测：真实安装配置加载→序列化→重解析，全部 12 个顶层节保留（7 项 config 单测全过）。
+
+**补全的控制/服务能力（RPC 与现版 Bridge 控制器同名）**
+- 固件 EC 方法泛化：`firmware.rs` 支持任意方法号读写（`get_bytes/set_bytes/get_byte/set_byte` + 全部 MethodName 常量）、`get_fan_speeds` 1s 缓存（含失败缓存）；小控制器：PerformanceMode.Get/Set、GPU.Get/Set（旧 GPU 模式）、Keyboard.GetColor/SetColor/GetMode/SetMode/GetLightBrightness/SetLightBrightness、LogoLight.Get/Set、KeyboardGradient.Start/Stop/IsRunning（HSV 渐变循环 + 快照恢复）。
+- CPU：GetCpuInfo / GetPhysicalCoreCount / GetCoreTopology（Zen4 双 CCD 等分）/ GetCpuVoltage（如实返回不可用）/ GetCpuPower（不可用）。
+- NvidiaGpu：GetGpuName/DriverVersion/DriverDate(WMI)/MemoryTotal/BusWidth/Utilization/MemoryUtilization/CoreClock/MemoryClock/Temperature/FanSpeed（固件 RPM → NVML%→RPM，含 NVML 不支持时的明确报错）/Power/CoreClockRange/MemoryClockRange/LockGpuClock/LockMemoryClock（下限模式）；曲线调校 4 个接口返回未移植说明。
+- ConfigCtrl.GetConfig/SetConfig（对象或 JSON 字符串，规范化+落盘+/缓存失效）/ExportConfig（写 exports/*.json）/ImportConfig(path)；SystemInfo.GetSystemOverview/OpenUrl（ShellExecuteW）；Status.GetStatus；AutoStart.Enable/Disable/IsEnabled（schtasks ONLOGON + --boot + HIGHEST + 10s 延迟）；Maintenance.ExportCsv（UTF-8 BOM，8MB 上限）/CreateBackup/ListBackups/RestoreBackup（tar.exe zip，仅备份 config.yaml+adaptive-fan.json，白名单解压，保留 12 份）/RunDiagnostics。
+- Battery.GetStatus：读 EC 22 个只读寄存器（0x847C/0x8460/0x83C0/0x8370/0x83A0~A2/0x8150/8152/8153/8154/0x8394/8395/0x837C/837D/0x83C1/0x8410~13）输出前端口径全字段（含固件版本、AcType、AllowWrite 等，取自 flatten 的 Battery 节）。
+- RyzenSmu：完整移植按家族（AM5 / FP7+FP8 / FP7+FP8 Strix / FP6）选择邮箱地址与指令；STAPM/FAST/SLOW/PPT/时间、VRM/EDC 电流（MP1/RSMU）、温度墙、PBO Scalar、OC/Per-Core OC/OC Volt/开关、Curve Optimizer（全核/每核含负偏移编码与各家族指令序）、GetSmuTelemetry/GetVrmTelemetry/SendRaw；家族识别解析注册表 Identifier（AMD 家族/型号十进制）+ 品牌串兜底。
+- 明确未移植（依赖 UI/外设/非本机可测）：Osd.*、ThrmLink.*、Update.*、Battery 写入状态机与功率/电池历史、NVAPI 曲线调校、LHM 专属 CPU 电压/封装功耗/逐核温度。
+
+**性能优化**
+- Release：opt-level=3 + lto=fat + codegen-units=1 + panic=abort + strip（产物体积 1.4MB/1.0MB）。
+- jiaolongd：`Arc<Config>` 写时复制（免每次深拷贝）、`RwLock<Inner>`、后台 1s 构建快照并缓存预序列化 JSON（TTL 1.5s）、`cached_snapshot` 单飞锁；`Sensor.GetSnapshot` 热路径直接拼预序列化 JSON 免除 Value 中转；AutoFan 回调零克隆（`Arc<Config>` 借用曲线/自适应节）。
+- 硬件层缓存/复用：WMI 按线程复用会话（thread_local `with_session`，避免反复 CoInitialize/ConnectServer/CoSetProxyBlanket）；EC TSR 1.2s 缓存；固件风扇 1s 缓存；VRM 1.5s；电池 5s；CPU identity OnceLock；NVML read_gpu 实测 0.13~0.17ms。
+- **EC 驱动 FFI 踩坑（关键）**：`JiaoLongDriver64.dll` 的 `GetBLDPortVal` 实际按 DWORD 写回（C# 声明 `ref byte` 靠栈填充侥幸不崩），Rust 给 1 字节栈变量会踩坏相邻变量/返回 String → release 下随机 `0xC0000007E`/`0xC0000005`/错误信息乱码。修复：8 字节缓冲接收 + 用 `global_asm!` 包装 `jlc_safe_call3` 保存/恢复全部非易失 GPR、XMM6-15、flags 并按 Win64 约定调用；读取前若 OBF=1 先读空数据口清残留。加 `ec_kbc_probe` 硬件测试（`#[ignore]`，手动 `--ignored` 运行）。
+- 实测（release，当前机）：
+  - `jlcctl bench 100`：snapshot.build 0.80ms/次（缓存热）、serialize 0.037ms（3405B）、EC 单次 KBC 读 4.37ms、NVML read_gpu 0.17ms。
+  - daemon e2e：Sensor.GetSnapshot 平均 0.20ms/次（300 次），Ping 0.15ms/次；空闲 CPU 0.39%（单核）、WorkingSet 40MB / Private 25MB、5 线程。
+  - 稳定性：release `jlcctl ec` 30 次 + `snapshot` 40 次全部成功，无崩溃、无 -1。
+
+
+### v75：前端接入 Rust 后端 + 极致性能（Part 4）
+
+**接入方式（双后端，自动回退）**
+- 新增 `Server/Core/Services/RustDaemonClient.cs`：后台线程拉起随包的 `jiaolongd.exe --port 48610 --no-alerts --on-demand`（Job Object `KILL_ON_JOB_CLOSE` 保证主程序退出/崩溃即回收）；持久 TCP 连接池（`NoDelay`，池化并发）；启动不阻塞窗口（`TryStart` ~5ms 返回，首个 RPC 自动等待 daemon 就绪）；退出先 `AutoFan.Stop` + `Fan.RemoveFanSpeed` 交还 EC，再 `System.Shutdown`。
+- `Bridge.cs`：`RpcInvoke(method, paramsJson)` 经 WebView2 hostObjects 暴露；传输失败返回 `__JLC_RUST_DOWN__` 标记，`EnterFallbackMode` 恢复 C# 后台服务/CLI 轮询；Rust 接管时停用 C# `PowerLinkService` 防止双写硬件。
+- `Client/src/utils/bridge.ts`：`raw` Proxy 拦截，`RUST_ROUTES` 表把已移植方法经 `RpcInvoke` 路由到 Rust；未收录方法保持原 C# 控制器；首次失败自动永久回退 C#（调用方零改动）。
+- **配置双写同步**：C# 写盘后同步 `Config.Reload` 到 Rust；Rust 落盘（场景/电源联动/CLI）后 C# 1s 巡检检测磁盘变化 → 重载 → 用 C# 序列化回写恢复注释/格式 → `config-changed` 通知前端；`Config.GetConfig` 前先同步磁盘；Rust 保存配置修复了 `Fan.CpuFanCurve/GpuFanCurve/ThrmLink/AutoSwitch` 丢失（flatten 保留原值，并加单测）。
+- **结果补齐**：Rust snapshot 抛给前端前由 `RustSnapshotEnricher` 合并后台采样的 LHM 字段（CPU 电压/封装功耗/TctlTdie/CCD/逐核温度/扩展传感器/电池阈值；LHM 采样仅在前端 3s 内有请求时以 1s 节流运行，不阻塞 UI 线程）；`Status.GetStatus` 合并 AppVersion、电池状态机、THRM 状态。遥测与温度预警继续由 C# 负责（OSD 弹窗/LHM 数据完整），Rust 用 `--no-alerts --on-demand` 在窗口隐藏/托盘时零后台轮询（仅首次预热 + 有前端请求后 4s 内刷新）。
+- **开机策略**：新增 `System.SelfStart`（Rust daemon 按配置执行 AutoFan/CPU/GPU 频率锁定/SMU BootApplyItems/Curve Optimizer/键盘渐变），C# `SelfStart` 在 Rust 模式下改走 RPC，仅 NVAPI GPU 高级偏移由 C# 应用。Rust CLI 切 CPU 档位补上落盘。
+- 未改前端页面代码；未移植模块继续留在 C# 自动回退：`Osd.*`、`ThrmLink.*`、`Update.*`、`Battery` 写入状态机、NVAPI 曲线、`ConfigCtrl` 文件对话框、`AutoStart`、`CPU.GetCpuPower/Voltage`、`PerformanceMode.Set`/`Keyboard.SetLightBrightness`（需触发 C# OSD）。
+- **打包**：`JiaoLongControl.csproj` 以 `None Update + Link + CopyToPublishDirectory` 将 `rust/target/release/jiaolongd.exe` 复制到发布根目录（安装包/更新包自动携带）。版本 `10.21.16.75`。
+
+**实测（release，当前机，普通权限）**
+- `RustDaemonClient` 测试：`TryStart` 5ms；首 RPC 自动等 daemon；串行 100×`Sensor.GetSnapshot` 平均 0.095ms；4 线程并发 100×Ping 平均 0.083ms；Dispose 后端口关闭。
+- daemon RPC（原始 TCP + TCP_NODELAY）：`Sensor.GetSnapshot` 中位 0.17~0.185ms（p95 0.23~0.27ms）；`Ping` 0.11ms；`--on-demand` 闲置 4.5s 后首次快照 0.43ms（按需构建），热缓存 0.185ms；`System.Ping/Status` Version 返回配置中的 `10.21.16.75`。
+- `cargo test --workspace --release`：8 passed / 1 ignored（EC 硬件测试）。
+- `dotnet publish` + `pack-release.ps1 -Installer` 通过：`dist/JiaoLongControl-v10.21.16.75_Setup.exe`（57.02MB）、full.zip（74.57MB）、update.zip（74.36MB）；zip 内含根目录 `jiaolongd.exe`。
+
+
+### v76：100% RPC 覆盖（Rust 后端全模块）+ 极致性能
+
+**新增 Rust 模块（`repo/JiaoLongControl/rust/crates/jlc-hw/src/`）**
+- `nvcurve.rs`：NVAPI `ClkVfPoints` 曲线调校完整移植（capabilities/status/SetGpuOffsets/ResetGpuCurve；ReadRaw 掩码/偏移、控表/状态表、Pstates20 显存偏移、核心读回校验与失败回滚、能力缓存）。
+- `thrm.rs`：THRM Core 命名管道客户端（异步重叠 I/O 连接/读写超时、JSON 帧协议）+ 双向联动状态机（目标温/学习倾向/曲线同步、指纹防回环、PreferredSource、AutoControl、轮询遥测、启动自动开启）。
+- `battery.rs`：BM5235/MRID6 EC mailbox 阈值状态机全量移植（ReadSnapshot/校验/GuardStart/CheckMailbox/FinishCommand/WaitNormal/PrepareNativeState/EnableCore/DisableCore/Pause/Resume/ChargeToFullOnce/Cancel；通道 poison/ResetChannel）；充电功率 3s WMI 采样、电池历史 60s 落盘（2000 点）、20s 守护/充满一次检查、诊断寄存器、健康度（WMI）。
+- `update.rs`：WinHTTP 直连（无第三方 TLS）并行探测 GitHub REST API + Atom 及其镜像（4 路并行、超时 4.5s）、AppVersion 比较（四段 + .A/.B）、后台分块下载进度、约 1MB 校验、cmd 延迟启动安装包（CREATE_BREAKAWAY_FROM_JOB）+ `update-pending` 让宿主退出。
+- `cpupower.rs`：PawnIO `AMDFamily17.bin` 读 MSR 0xC0010299/0xC001029B 计算 CPU 封装功耗；SVI3 遥测电压（+0x04）写入快照 Voltage/Vcore/SocVoltage；RyzenSmu.GetSmuTelemetry 与 CPU.GetCpuPower/Voltage 不再为 0。
+- `osd.rs`：CoreAudio COM（MMDeviceEnumerator/IAudioEndpointVolume 原始虚表）音量/静音读写；锁键（GetKeyState/keybd_event + Fn/Touchpad 固件）；HID_EVENT20 WMI 事件订阅（`wmi::watch_events` ExecNotificationQuery 槽 22）最近 30 条；ShowTest/SetVolume/SetMute 经 `osd-command.json` 通知宿主 WPF OSD 浮层。
+- `config.rs`/`FanSection`：THRM 配置读写保留原 YAML；`Battery` 配置从 extra 读取。
+- 配置文件另存/打开对话框：comdlg32 `GetSaveFileNameW/GetOpenFileNameW`（`extras.rs`），ConfigCtrl.ExportConfig/ImportConfig 全走 Rust。
+- WMI 新增 `watch_events` 事件订阅。
+
+**daemon（`jiaolongd`）**
+- 新 RPC：Battery.*（全部 13 个）、ThrmLink.*（10 个）、Update.*（4 个）、Osd.*（10 个）、NvidiaGpu 曲线 4 个、AutoStart.*、ConfigCtrl.*、Maintenance.RestoreBackup、Telemetry.*、TempAlert.*（含 ExportCsv）、RingSmu 等；`bridge.ts` RUST_ROUTES 143 条，覆盖全部 128 个 raw 调用（0 遗漏）。
+- 后台循环：1s —— 快照/遥测（150 点）/温度预警（新告警写 `temp-alert-osd.json`）；电池节拍（功率 3s/守护 20s/历史 60s）；THRM 轮询（PollIntervalMs）。
+- Status.GetStatus 增加 THRM 实时状态与 ChargeFullOnce；TempAlert.ExportCsv 导出到 exports。
+- CPU.GetCpuPower/Voltage 读取 Rust 快照（MSR/SVI3），不再依赖 LHM；`--on-demand` 仍在窗口隐藏时零快照轮询。
+
+**宿主（C#/TS）配合**
+- `RustDaemonClient` Job Object 增加 `BREAKAWAY_OK`（更新器 cmd 可脱离 Job 存活）。
+- `Bridge`：Rust 接管时停用 C# 遥测、温度预警、电池定时器、电源联动；1s 巡检处理 `update-pending`（退出宿主）、`osd-command.json`、`temp-alert-osd.json`（宿主 WPF OSD 浮层显示）；`App.xaml.cs` Rust 模式下跳过 C# THRM 启动。
+- `RustSnapshotEnricher`：MergeStatus 仅合并版本号，不再用 C# 电池/THRM 旧状态覆盖；Merge 不拿 LHM 的 0 值覆盖 Rust MSR/SVI3 读数。
+- `bridge.ts`：Osd.* / Battery.* / ThrmLink.* / Update.* / ConfigCtrl.* / Photo / Maintenance.RestoreBackup / NVAPI 曲线 / PerformanceMode.Set / Keyboard.SetLightBrightness 全部路由到 Rust。
+- 版本 `10.21.16.76`。未 commit/未推送。
+
+**实测（release，普通权限）**
+- `cargo test --workspace --release`：8 passed / 1 ignored；`dotnet publish` + `pack-release.ps1 -Installer` 成功，**v10.21.16.76**：Setup 57.09 MB、full 74.68 MB、update 74.47 MB；zip 内 `jiaolongd.exe` 与构建产物 SHA-256 一致。
+- RPC 实测：Update.Check 1.45s（4 路并行，检测到 GitHub 最新 v10.21.16.65，返回 HasUpdate=false）；Battery.GetStatus/Diagnostics ~98ms（EC 实读），GetPowerHistory/History 0.1ms；ThrmLink 探测 0.1–0.2ms（无设备）；Osd.GetVolume/SetVolume/SetMute 2–8ms（CoreAudio 实测：30→35→恢复30，静音切换正常）；Osd.GetLockStates/GetRecentEvents 正常（HID_EVENT20 通道 active）；NVIDIA RTX 4070 Laptop 曲线能力 Supported=true、Status 读到 CoreOffset=100MHz/BaseMem=8001MHz/OperatingPoint；NVAPI 写入/Reset 未执行（避免改用户当前超频）。
+- 未验证（普通权限）：Battery.Enable/Disable/Pause/Resume/FullOnce（需 AllowWrite+管理员），固件风扇/PowerLimit 写入，VRM/CPU MSR（PawnIO 需管理员），THRM 真机管道，Update.Install 完整下载-重启安装链路。
+
+**仍属宿主 UI 层（非硬件/数据逻辑）**
+- WPF OSD 浮层绘制与全局键盘钩子/媒体会话提示（OsdController UI 部分；Rust 负责音量/锁键/事件后端并经 `osd-command.json` 联动）；LHM 详细传感器（逐核温度/CCD/TctlTdie/扩展传感器）由 `RustSnapshotEnricher` 继续补齐。
+
+### v77：宿主迁移到 Tauri 2（Rust 宿主）—— 体积 74MB → 6MB，内存 222MB → 59MB
+
+**为什么换宿主**
+
+WPF 自包含发布要带整套 .NET 运行时（74MB），常驻内存 222MB。硬件控制逻辑已经全部在 Rust 里，
+再让 WPF 当宿主等于白背一个运行时。本版把宿主换成 **Tauri 2（ wry / WebView2）**，
+Vue 前端与 `config.yaml` 格式完全不变。
+
+**架构**
+
+```
+JiaoLongControl.exe (Tauri 2, 单文件)
+├── 进程内 daemon (jiaolongd)   ← 零 TCP、零额外进程
+├── Vue 3 前端 (embed 进 exe, custom-protocol)
+├── 托盘 / 主窗口 / OSD 浮层 ( wry 原生)
+└── RPC 桥: 前端 __TAURI_INTERNALS__.invoke('rpc', {method, params})
+```
+
+- **进程内 daemon**：`jiaolongd` 改成 lib+bin，宿主用 `start_in_process()` 直接调用，
+  不再有独立 `jiaolongd.exe` 进程。仍保留可选 TCP 监听（127.0.0.1:48610）供 `jlcctl` 用。
+- **回调替代轮询**：`set_config_changed_hook` / `set_alert_osd_hook` /
+  `set_command_hook` / `set_hotkey_hook` —— daemon → 前端的推送走宿主注入的 JS 回调，
+  不再靠 1s 轮询配置文件。
+- **前端桥**：`Client/src/utils/bridge.ts` 的 `raw` Proxy 全部经 `invokeRust` →
+  Tauri command `rpc`，`RUST_ROUTES` 覆盖全部 129 个前端方法；已核对 daemon dispatch
+  148 个键，**0 遗漏**。
+- **OSD**：`Client/public/osd.html` 自包含透明浮层，音量键 / 锁键事件由 Rust 侧
+  CoreAudio COM + HID_EVENT20 提供。
+
+**补齐的 Windows 能力**
+
+| 能力 | 实现 |
+|---|---|
+| 内核驱动服务加载 / 卸载 | `jlc-hw/src/driver.rs`：advapi32 FFI 直接实现 `OpenSCManager`/`CreateService`/`StartService`/`ControlService`/`DeleteService`，等价 C# `DriverLoader.cs`；`Ec::open()` 先 `ensure_loaded()` 再 `InitializeBldring`；退出时 `shutdown_cleanup()` 停服务 + 删服务，释放 `.sys` 锁（否则升级覆盖报"拒绝访问"） |
+| 配置路径 | `JLC_CONFIG` → `C:/Program Files\JiaoLongControl\config\config.yaml` → exe 同目录 `config/config.yaml` → `./config.yaml`，与 WPF 版 `AppContext.BaseDirectory/config` 对齐 |
+| GPU 高级偏移开机应用 | 从「主程序应用」下沉到 daemon 内部直接调 `nvcurve::set_gpu_offsets` |
+| 单实例 | `tauri-plugin-single-instance`：Windows 上用命名 Mutex + 隐藏事件窗口 + `WM_COPYDATA` 把第二实例参数转发给首实例，首实例 `unminimize/show/set_focus` 恢复窗口 |
+| 窗口动作 | 最小化/最大化/关闭用 Tauri 原生 API；拖拽/缩放取 `GA_ROOT` 顶层 HWND 后发 `WM_NCLBUTTONDOWN` |
+
+**构建链路（踩坑记录）**
+
+- **链接器**：MinGW 自带 `ld.exe` 依赖外部 `dlltool` 生成 import lib，且部分环境下
+  产物在 pre-main 阶段崩溃（`0xC0000005`）。改用 Rust 自带 `rust-lld`
+  （`rust/.cargo/config.toml`：`linker = "rust-lld.exe"` + `rustflags = ["-C", "linker-flavor=ld.lld"]`）。
+  注意 `linker-flavor` **不是 cargo 合法键**，写进 `[target.*]` 会报
+  `expected a table, but found a string`，只能通过 `rustflags` 传给 rustc。
+- **windres**：`tauri-winres` 需要 `windres` 编译 `.rc`（程序清单 / 图标 / 版本信息）。
+  用 NDK 的 `llvm-windres` / `llvm-dlltool` 做 shim 放在 `tools/llvm-dlltool/`。
+- **windres 预处理**：`llvm-windres` 需要 `clang` 当预处理器，从 Android NDK 里探测
+  （`ANDROID_NDK_HOME` → SDK 的 `ndk/` 目录取最高版本）。
+- **正式版 / 测试版清单**：`app.manifest`（`requireAdministrator` + `PerMonitorV2`）与
+  `app-test.manifest`（`asInvoker`），由 `JLC_TEST_NOADMIN=1` 环境变量切换
+  （`build.rs` 读 `cargo:rerun-if-env-changed`）。
+- 一键构建脚本：`tools/build-tauri.ps1`（自动探测 cargo / shim / NDK clang）。
+
+**版本号单一来源**
+
+`JiaoLongControl.csproj` 的 `AppVersion`（现 `10.21.16.77`）是唯一版本来源：
+`build.rs` 读 csproj → `cargo:rustc-env=JLC_VERSION` → `env!("JLC_VERSION")` 注入 exe。
+Rust 侧不再单独维护常量，避免打包脚本与运行时版本不一致（更新检查会比对版本号）。
+
+**打包链路重写**
+
+- `tools/pack-release.ps1`：不再走 `dotnet publish`，改为组装 staging 目录
+  （exe + `WebView2Loader.dll` + `jlcctl.exe` + `Drivers/**`）→ full/update zip → Inno Setup。
+- `tools/installer.iss`：`PublishDir` 改指 staging 目录；图标改用 Tauri 的 `icons/icon.ico`。
+- `tools/publish-release.ps1`：不变，仍读 csproj `AppVersion` 定 tag。
+- 修掉更新器一处 bug：Atom feed 路径拼出的安装包名是 `JiaoLongControl-{tag}-Setup.exe`，
+  而实际附件名是 `JiaoLongControl-{tag}_Setup.exe`（下划线），导致镜像链路 404。已统一。
+
+**实测（release，R9 7845HX + RTX 4070 Laptop）**
+
+| 指标 | WPF 版 | Tauri 2 版 |
+|---|---|---|
+| 安装包体积 | 59.9 MB | **7.22 MB** |
+| full.zip 体积 | 78.3 MB | **5.8 MB** |
+| 宿主常驻 WorkingSet | 222 MB（+ daemon 20MB 独立进程） | **59 MB**（私有约 29MB） |
+| 进程数 | 2（宿主 + daemon） | **1** |
+| `Sensor.GetSnapshot` | — | 平均 1.22ms / p50 1.1ms / p95 1.6ms（300 次） |
+
+- 单实例唤起验证：第二实例退出码 0，首实例日志出现 `second instance args=[...]` /
+  `show_main on main thread done visible=Ok(true)`，且 `IsWindowVisible=1`、
+  `GetForegroundWindow == 主窗口`。
+- 音量键 OSD 渲染验证通过。
+- `cargo build --release -p jiaolong-desktop` 干净通过（仅剩未使用 import 警告，已清）。
+
+### v78：宿主改为 iced 0.14 原生界面（去掉 WebView）
+
+Tauri 2 版在部分机器上主窗口白屏（webview 起不来、无 renderer 进程），
+且 WebView2 本身带来 ~59MB 常驻内存和一套无法完全掌控的浏览器进程树。
+本版把整个宿主换成 **iced 0.14**（纯 Rust 原生 GUI），彻底去掉 WebView / JS 运行时。
+
+**架构**
+
+```
+JiaoLongControl.exe（单文件，4.8 MB）
+├── 进程内 daemon（jiaolongd::start_in_process）   ← 零 TCP、零额外进程
+├── iced 0.14 界面（tiny-skia 软件光栅，无 GPU 驱动依赖）
+└── 主线程 STA + daemon RPC 走 iced tokio 工作线程
+```
+
+- **线程模型**（踩坑点）：iced/winit 要求主线程是 STA（`OleInitialize`），
+  而 daemon 的 WMI/COM 需要 MTA（`CoInitializeEx` 会返回 `RPC_E_CHANGED_MODE` 让 winit panic）。
+  解决：daemon 在工作线程启动；所有 RPC 通过 `Task::perform` 扔到 tokio 线程执行，
+  主线程只做数据拷贝与绘制，绝不碰 COM。
+- **渲染器**：`tiny-skia` 空闲内存低（WS 56MB / 私有 36MB）但整窗软件光栅滚动每帧 60~80ms 明显卡顿；
+  最终改回硬件加速 `wgpu`（`["canvas","tokio","wgpu","crisp","web-colors","image-without-codecs"]`）：
+  空闲 CPU 0.031s/5s，滚动几乎零 CPU 占用，动画/滚动 60fps 顺滑；代价是 WS 225MB / 私有 357MB。
+- **图表**：`iced::widget::canvas` 自绘 Sparkline（面积填充 + 折线 + 末点高亮），
+  历史环形缓冲 120 点，1s 采样一次；几何按数据哈希缓存（`canvas::Cache`），滚动时复用路径。
+- **自绘窗口**：`decorations = false`，标题栏拖拽走 `window::drag`，最小化/最大化/关闭走原生命令。
+- **配置**：复用 `jlc-hw::config::config_path()`；首次启动自动写默认配置（与 WPF 版同源）。
+
+**文件**
+
+- 新增 `rust/crates/jiaolong-ice/`（`main.rs` / `app.rs` / `ui.rs` / `view.rs` / `chart.rs` / `rpc.rs` / `jcfg.rs` / `views/*.rs`）
+- `ui.rs`：统一设计系统（渐变强调色、圆角卡片 / 胶囊标签 / 渐变开关与滑条 / 自定义细滚动条 / 悬停态）
+- `view.rs`：自定义标题栏（原版图标 + 窗口按钮）、原版图标侧边栏、页面切换过渡（淡入 + 上移 12px，16ms AnimTick）、Toast 浮动提示、模态遮罩
+- `icons.rs` + `assets/*.bin`：原版 PNG 图标（导航 12 页 + 性能模式 3 个 + OSD 7 个 + 应用图标）预着色 RGBA，`OnceLock` 缓存 `image::Handle`
+- `osdwin.rs`：原生 Win32 分层窗口 OSD（GDI+ 圆角胶囊绘制、出入场动画、透明度/缩放/位置），支持音量（可拖动滑条/点静音）、键盘背光（可点档位）、媒体（上一曲/播放暂停/下一曲）、锁键/Fn/触摸板/性能模式（附遥测）/温度预警；全局键盘钩子 + WMI HID 事件 + EC 轮询
+- `host.rs`：托盘图标与右键菜单（实时读数、性能模式、风扇方案切换、显示界面、开源地址、退出）、关闭到托盘、单实例互斥（CLI 投递不弹窗）、`--boot` 启动最小化、命令行 `--scene/--cpu/--fan/--power`、休眠恢复重放开机策略
+- `views/`：12 个页面（主页 / 传感器 / 中央处理器 / 图形处理器 / Ryzen SMU / 电池 / 风扇 / 风扇曲线 / 键盘 / OSD / 常规设置 / 系统设置）
+  - `views/trend.rs` + `chart::TrendChart`：实时运行趋势（温度/风扇转速/功耗 多序列、左温度右转速双轴、1~30 分钟时间窗、悬停竖向游标+读数、CSV 导出），挂在主页与风扇页
+  - `views/fancurve.rs`：风扇曲线编辑器叠加自适应学习等效曲线（橙色虚线）、目标温度带、当前温度竖线、主要修正点；自适应卡片对齐原版（目标温度/学习倾向/平滑等级/尖峰过滤/成熟度/学习状态）
+  - `views/cpu.rs`：补充核心分布（CCD0/CCD1 磁贴）；`jlc-hw` 快照补充逐核当前频率与最大核心频率（CallNtPowerInformation）
+- `rust/crates/jiaolong-ice/build.rs`：版本号取自 csproj 的 `AppVersion` → `JLC_VERSION`；
+  嵌入 `requireAdministrator` + `PerMonitorV2` 清单（`app.manifest` / `app-test.manifest`）。
+- `tools/build-ice.ps1`（原 build-tauri.ps1 改名并去掉前端步骤）
+- `tools/pack-release.ps1` / `installer.iss`：不再打包 `WebView2Loader.dll`，staging 目录为 `dist/stage-ice`
+- 旧 Tauri 宿主移入 `rust/legacy/tauri-host/`（workspace `exclude`），仅作归档
+- `rust/Cargo.toml`：移除 `patched tauri-utils` 与 `jiaolong-desktop` 成员
+
+**性能优化**
+
+- 次要 RPC（PerformanceMode.Get / GPU.Get / Fan.GetLockState / AutoFan.IsRunning）改为每 2 秒查询一次
+- 各页面 extras 按 tick 取模分页节流，不再每秒全量拉取
+- 页面切换过渡仅在 `trans_t < 1.0` 期间订阅 16ms 动画，结束即停
+- 移除按钮/开关/进度条等大面积渐变填充，仅保留细滑条轨道渐变；图表几何缓存
+- 最终切换 wgpu 硬件渲染彻底解决滚动卡顿（空闲 CPU 0.031s/5s）
+
+**实测（release，R9 7845HX + RTX 4070 Laptop）**
+
+| 指标 | WPF 版 | Tauri 2 版 | iced 版 |
+|---|---|---|---|
+| 主程序体积 | 74 MB（自包含） | 9.1 MB | **10.15 MB（wgpu）** |
+| 常驻 WorkingSet | 222 MB | 59 MB | **~225 MB** |
+| 私有提交内存 | — | 29 MB | **~357 MB** |
+| 空闲 CPU（5s 均值，主页） | — | — | **0.031 s / 5 s ≈ 0.6%（单核）** |
+| 滚动 CPU | — | — | **≈0（GPU 合成，60fps）** |
+
+**宿主能力（对齐原 WPF 宿主）**
+
+- 关闭按钮隐藏到托盘（后台风扇曲线/OSD/温度预警/电源联动继续运行），退出走托盘菜单
+- 单实例：再次启动仅唤起已有窗口；命令行切换只投递命令不弹窗
+- 开机自启（计划任务 `--boot`，`App.BootMinimized` 时隐藏启动）
+- 窗口尺寸记忆（`App.WindowWidth/WindowHeight`）；EXE 资源/窗口/标题栏使用原版图标
+- 命令行 `--scene/--cpu/--fan/--power` 由 daemon 后台消费 `cli-command.txt`
+
+**已知限制**
+
+- 非管理员运行时 EC/风扇读数为 0 或 -1（正式版清单已要求管理员，属正常）。
+- 纯 Rust daemon 未移植 LHM：逐核温度 / Tctl·Tdie / CCD 温度 / Tctl 等字段为空（界面显示 "—"），扩展硬件传感器组较少。
+
+---
+
+## v10.21.16.78 更新（UI 细节 / 交互补全，20:10）
+
+- **风扇曲线页恢复拖拽编辑**：新增 `src/curve.rs`（iced canvas 交互画布）：
+  左键拖拽节点同时改温度/转速（与相邻点至少 1°C 间隔，转速步进 10 RPM，范围 30~110°C / 0~6800 RPM）；
+  双击空白处按坐标添加节点；右键节点删除（至少保留 2 点）；悬停显示参考线与 tooltip（基础曲线 / 学习曲线 / 学习修正）。
+  画布带完整坐标轴（30~110°C、0~6800 RPM 刻度与网格）、图例（基础/学习/目标带/当前温度）。
+  删除原两列滑条列表；`App` 新增 `Msg::FcMove{idx,temp,speed}`、`Msg::FcInsert{temp,speed}`，`FcAdd` 改为在最大间隙插入中点。
+- **键盘 RGB 页按原版还原**：两栏布局（左：预览键盘 52 键 + 快捷预设 6 色卡 + 渐变开关 + RGB 彩色滑条/亮度 Level + 操作栏；右：当前配色色板/十六进制/RGB · 使用说明）。
+  `ui.rs` 新增 `slider_color` 按通道着色（红/绿/蓝）；预设卡片带发光色点与选中描边。
+- **CPU 页 CO 单位修正**：`核心电压偏移 (CO All)` + 单位「级」改为原版 `核心电压偏移 (CO)`，无单位（值 -50~50），并补充说明文字。
+- **所有历史小图补坐标轴**：
+  `chart::Sparkline` 支持 `.axes(unit, color)`：左侧 3 个数值刻度（顶/中/底 + 单位）、底部「-120s / 现在」；主页、CPU 使用率/温度历史、GPU 监控、风扇实时、SMU 遥测全部启用。
+  `chart::XYChart` 支持 `.with_axes(x_unit, y_unit, color)` + `.seconds_ago()`：四边刻度/网格/轴标题；电池充电功率曲线（mm:ss 相对时间轴）、遥测 CPU/GPU 温度、电池历史电量图启用。
+- **消除「莫名其妙的空位」**：`views::cols2` 两列流式布局（列内卡片紧密堆叠，不再按行等高留空）。
+  应用于：主页（左：场景/逐核/场景管理；右：系统信息/存储）、电池（左：状态/健康度；右：阈值/功率，诊断全宽）、CPU（左：调节/历史；右：信息/核心分布）、GPU（左：信息/输出模式；右：设置选项卡）、SMU（四卡两列均衡）、传感器、常规设置、系统设置、OSD。
+  `ui::kv` 值文本支持自动换行并右对齐，修复长名称（CPU/GPU 型号等）被截断。
+- **其它**：系统设置「关于」渲染器文案更新为 wgpu；GitHub 链接按钮文案缩短为「GitHub 仓库」避免半宽溢出。
+- 产物：`dist/JiaoLongControl-v10.21.16.78_{full,update}.zip`（5.07MB）、`dist/JiaoLongControl-v10.21.16.78_Setup.exe`（6.05MB），主程序 10.8MB。
+
+---
+
+## v10.21.16.79 更新（品牌修正 + 全局 UI 精修，20:45）
+
+- **去掉显示名里的 -F**：窗口标题 / 托盘 / 加载页 / 关于页 / 安装向导 `MyAppName` 全部改为 `JiaoLong Control`（仓库 URL 保留 `JiaoLongControl-F`）；安装/卸载时迁移并清理旧的 `JiaoLong Control-F.lnk`（开始菜单 + 桌面）。
+- **应用图标重制**：`assets/app_icon.rgba` 从 64×64 改为 icon.ico 的 256×256 并加圆角透明蒙版，`window::icon::from_rgba(256,256)` 与 `icons::app_icon` 同步升级，任务栏/标题栏小尺寸更清晰。
+- **设计系统升级**（`ui.rs` / `view.rs`）：
+  - 新深/浅配色：窗口/内容/侧栏使用极淡纵向渐变，卡片圆角 16 + 纵向渐变 + 柔光阴影。
+  - 标题栏 44px：圆角图标 + 半粗标题 + 版本胶囊徽章 + 细分隔线；窗口按钮圆角 hover，标题栏空白区双击可最大化。
+  - 侧边栏：分组标签（监控 / 硬件与调校 / 系统）、选中项渐变底 + 左侧渐变指示条 + 辉光、统一图标尺寸/间距；折叠模式显示分隔线。
+  - 按钮：主按钮渐变 + 辉光阴影，次按钮/危险/警告 hover 改为同色系增亮（修复 hover 时文字与底色同色不可见）；分段胶囊激活态渐变白字；性能模式大按钮激活态渐变卡片。
+  - 开关/滑条/进度条/徽章/输入框/下拉全部统一圆角、粗细与强调色；`section_title` 统一为强调竖条 + 半粗标题；`page_title` 27px 粗体。
+  - 字体：自定义字重统一显式指定 `Microsoft YaHei UI`，修复按钮/胶囊中拉丁字母回退成乱码方块的问题。
+- **Bug 修复**：传感器读数无效（-1）统一显示 `—`（首页 CPU/GPU 温度与风扇、传感器预警磁贴、CPU/GPU/风扇/SMU 信息、趋势图读数），不再出现 `-1°C / -1 RPM / -1%`。
+- 构建：debug/release 通过；1320 宽全页截图核对全部 12 页深色 + 主页/系统设置/风扇曲线浅色主题；产物 `dist/JiaoLongControl-v10.21.16.79_Setup.exe`（6.18MB）与 `-full.zip`/`-update.zip`（5.24MB）。
+
+---
+
+## v10.21.16.79 安装向导精修（21:05）
+
+- `tools/make-installer-assets.py`：
+  - 图标源改为 iced 的 `icons/icon.ico`，从 csproj 读取版本号。
+  - 左侧竖幅重绘：深蓝底 + 紫/蓝辉光、圆角图标 + 细描边、`JiaoLong / Control`（去掉 -F）、中文标语「硬件调校 · 散热控制」、`Ryzen SMU · EC · RGB`、版本胶囊 `v10.21.16.79`、品牌分隔线与 `YFantasyXX`。
+  - 新增圆角矩形抗锯齿绘制（`round_rect`），支持中文 GDI 掩码（Microsoft YaHei UI）。
+- `tools/installer.iss`：
+  - `WizardStyle=modern dark`（Inno 6.5 深色向导）+ `WizardSizePercent=110` + `WizardImageBackColor=$000F0806`，与深蓝品牌图统一。
+  - 新增 `AppComments` / `AppCopyright`、底部 `BeveledLabel`（JiaoLong Control · 本地硬件调校 · 无 WebView / 无遥测）。
+  - 重写 [Messages]：窗口标题、欢迎页要点列表、准备页、安装中/完成页、卸载确认（说明保留 config 数据）。
+- 产物：`dist/JiaoLongControl-v10.21.16.79_Setup.exe`（6.38 MB），full/update zip 不变（5.24 MB）。
+
+---
+
+## v10.21.16.80 更新（纯 Rust 化 + 隐藏暂停轮询 + 细节 UI，21:25）
+
+- **纯 Rust 工程收口**：
+  - 新增 `JiaoLongControl/VERSION`（唯一版本号来源，当前 10.21.16.80）；`build.rs` / `pack-release.ps1` / `publish-release.ps1` / `make-installer-assets.py` 全部改读 VERSION；`sync-upstream.ps1` 仍从上游 csproj 取上游版本，对齐时写 VERSION 前三段 + `.1`。
+  - WPF/Vue 源码移入 `legacy-wpf/` 归档（Client/Server/Desktop/csproj/app.manifest + README 说明），删除 node_modules/bin/obj；当前构建链不再引用任何 C#/Vue 文件。
+  - README 开发章节改为纯 Rust 说明（iced + 进程内 daemon + jlc-hw + jlcctl）。
+- **性能优化**：窗口关闭到托盘或 `--boot` 隐藏启动时 `App.hidden = true`，`subscription` 不再订阅 1s 定时器、`Tick` 直接返回；窗口重新获得焦点（`window::Event::Focused`）自动恢复轮询。隐藏期间 UI 零唤醒（后台 daemon 的 OSD/风扇控制不受影响）。
+- **UI**：
+  - 主页新增顶部状态条：标题 + 性能模式 / 风扇控制 / CPU·GPU 温度 三个状态胶囊（≥85°C 变警告色）。
+  - 所有 `h1` 卡片标题统一为与 `section_title` 相同的强调竖条 + 半粗样式。
+  - 新增全局快捷键：`Ctrl+1..9` 切换前 9 个页面、`Ctrl+0` / `Ctrl+,` 打开系统设置、`Esc` 关闭模态弹窗。
+- 产物：`dist/JiaoLongControl-v10.21.16.80_{full,update}.zip`（5.25MB）、`dist/JiaoLongControl-v10.21.16.80_Setup.exe`（6.38MB），主程序 11.09MB。
+
+---
+
+## v10.21.16.81 更新（UI 配色/布局精修 + 双 Agent 对抗性审计与加固，19:40）
+
+- **配色/视觉**：
+  - 深色重定：页面 `#070A12`、卡片 `#171F30 → #101624`、边框 `rgba(148,163,184,.16)`、次级文字 `#AEBBCC`、轴标签 `#808FA6`、强调色渐变改为紫→靛蓝 `#8B5CF6 → #6366F1`；浅色同步提高轴标签/正文对比。
+  - 分段胶囊激活态由高饱和渐变改为「强调色淡底 + 强调描边 + 文字」，降低全屏紫色噪声；仅主按钮/开关/激活竖条保留渐变。
+  - `desc` 全局自动换行；卡片阴影/边界加强，解决深色下卡片下半截与背景融在一起的问题。
+- **布局修复**：
+  - 通用 `slider_row/slider_row_fmt` 滑条 `Fill` 并缩短标签/数值列，修复 CPU/GPU 页滑条只有几十像素、右侧大片空白；末档正确映射到 max（非整步长不再够不到上限）。
+  - SMU 分核 Curve Optimizer / Per Core OC 改为每核一行，窄窗下滑条可用；SMU 项“应用”发送 clamp 后数值。
+  - 设置页电源联动下拉改为上下两行，修复 1120 宽右列裁切；更新条目日期按字符截取，修复多字节 panic。
+  - 键盘页重排：预览 + 当前方案并排、预设通栏、左「通道+操作」/右「渐变+说明」，两列高度平衡。
+  - 电池充电曲线时间窗胶囊独立成行；CPU 配置标题栏合并 改名/删除/新建，CPU 拓扑磁贴改单行 `C00..C11`。
+- **对抗性审计（2 个并发只读 Agent + 运行时 RPC 攻击脚本）已修复**：
+  - RPC 路径限制：`ConfigCtrl.ExportConfig/ImportConfig` 显式 path 仅允许 `exports` 目录纯文件名；导入先做 2MB metadata 预检。
+  - SMU/CPU/风扇写入范围校验（拒绝 NaN/Inf 越界）：CPU PL1/PL2 1~255W、温度墙 50~110℃、最大频率 0~6000MHz；风扇档位 0~68；STAPM/Fast/Slow/PPT 0~200W；时间 0~3600s；电流 0~300000mA；温度墙 40~115℃；PBO 1~10；OC 电压 0~1550mV；Curve Optimizer -50~50；逐核索引 0~31；逐核 OC 0~1000MHz。
+  - TCP RPC 单行读取上限 1MB（防无换行大流 OOM）；GUI 关闭到托盘保存窗口尺寸改为后台异步（不再阻塞 UI 主线程）。
+  - OSD：`Gfx` 补 `Drop` 释放 GDI+ 位图/Graphics；`SelectObject` 恢复旧位图后再删 DIB（修复每帧句柄泄漏）；`load_cfg` 加 400ms TTL 缓存（原 70ms 轮询+键盘钩子每次全量取配置）。
+  - 趋势图「导出 CSV」改为点击时后台生成（不再每帧拼接 1800 行 CSV）。
+  - 弹窗遮罩 `opaque` 阻止点击穿透；文本输入框自动聚焦 + 回车确认；`Done` 失败复位 `installing`；托盘消息缓冲 8 字节对齐、互斥体创建失败不阻止启动。
+  - `thrm.rs` 超时 `CancelIoEx` 后用 `GetOverlappedResult(...,TRUE)` 排空，修复栈上 OVERLAPPED/缓冲区 UAF；`update.rs percent_decode` 改字节十六进制解析（修 UTF-8 切片 panic，含单测）；`config.rs` 保存改 tmp+`.bak`+rename 原子写；`nvcurve.rs` 偏移范围校验（raw_min>raw_max 不再 panic）与 core=0 清理旧 V/F delta；渐变灯线程异常退出后 `stop` 仍恢复原灯效。
+  - 运行时攻击脚本实测 14 项 RPC（越界 SMU/CPU/风扇写入、外部路径导入导出、2MB 无换行流、正常快照）全部通过；`cargo test -p jlc-hw --lib` 9 passed / 1 ignored。
+- **未处理/残留（需后续）**：内嵌 127.0.0.1 RPC 仍无鉴权（本地低权进程可调用）；`ConfigCtrl.SetConfig` 可直接写高危字段绕过 UI 二次确认；update 包未做 SHA256 校验；LHM 专属传感器（逐核温度/Tctl/CCD）仍未移植。
+- 产物：`dist/JiaoLongControl-v10.21.16.81_{full,update}.zip`（5.26MB）、`dist/JiaoLongControl-v10.21.16.81_Setup.exe`（6.38MB），主程序 11.10MB。
+
+## v10.21.16.82 更新（UI 最终打磨，19:52，取代上文 81 的 UI 细节）
+
+- 品牌标题栏：`JiaoLong Control` 名称恢复纯色 13px，右侧版本药丸改用 `accent` 描边/淡紫底，不再是灰扑扑的普通胶囊。
+- 侧栏选中项：由整条紫色填充改为「左 3px 渐变指示条 + 6% 强调色淡底 + 半粗白字 + 细描边」，避免侧栏大块发紫。
+- 分段胶囊：激活态改为「强调色 16%→9% 渐变 + 强调描边」，与输入文字/边框层次统一；hover 态更明显。
+- 主页状态胶囊：`CPU / GPU` 值在窄窗（1120）换行两行挤压，改为单指标 `CPU` 温度；卡片标题右侧型号胶囊字号放大到 10.5。
+- 分割线：标题栏/侧栏分隔线改为 28% 可见度，卡片边界与侧栏分区更清晰。
+- 版本：`VERSION` → 10.21.16.82；release 主程序 11.10MB，安装包 6.38MB（向导侧幅版本同步 82），full/update zip 5.26MB。
+
+## v10.21.16.82 补充：并发审计摘要
+
+- 由两个只读子 Agent 分别对 `jlc-hw/jiaolongd/jlcctl` 与 `jiaolong-ice` 做对抗审计（共 38 条问题/风险），本轮已修复其中 20+ 项（见 v10.21.16.81 清单），并通过运行时 RPC 攻击脚本与 `cargo test -p jlc-hw --lib`（9 passed / 1 ignored）复核。
+- 未闭环（明确记录）：本地 127.0.0.1 RPC 无鉴权、SetConfig 高危字段二次确认、更新包 SHA256 校验、LHM 专属传感器、`App::Boot` 空配置保护、趋势图 hover 独立图层缓存。
+
+### v10.21.16.81 UI 细节最终状态（与 v82 合并）
+- 胶囊激活底 16%→9% 强调色 + 62% 描边；侧栏选中项 5.5%/2.5% 强调淡底 + 3px 渐变竖条；版本药丸：强调 14% 底 + 45% 描边 + 半粗文字；输入框 bg `mix(panel_hi,panel,0.35)`；滚动条 idle `mix(panel_hi,bg,0.10)`、hover 强调 60%；标题栏/侧栏分隔线 `mix(border,text,0.22)`。
+- 主页 header 第三胶囊改为单指标「CPU 温度」避免 1120 宽度换行；`hot` 仅按 CPU 判定。
+
+### v10.21.16.82 审计修复清单（补充记录，便于后续回归）
+
+| 模块 | 文件 | 修复内容 |
+|---|---|---|
+| RPC 安全 | jiaolongd/src/lib.rs | 显式导入/导出路径仅允许 exports 目录；导入前 2MB metadata 预检；单行 1MB 上限防 OOM |
+| 写入范围 | jiaolongd/src/lib.rs | CPU 功耗/温度墙/最大频率、风扇档位、SMU 全部参数（功耗/时间/电流/温度/PBO/OC/CO/逐核索引）范围校验，拒绝 NaN/Inf |
+| 关闭保存 | jiaolong-ice/app.rs | 关闭到托盘改为后台任务写窗口尺寸，不再阻塞主线程 |
+| OSD | osdwin.rs | Gfx 实现 Drop 释放 GDI+ 对象；SelectObject 恢复旧位图；load_cfg 400ms TTL 缓存 |
+| 趋势导出 | jiaolong-ice/app.rs / views/trend.rs | Msg::TrendExport 点击时才构建 CSV 并后台导出 |
+| 弹窗/输入 | view.rs / ui.rs / app.rs | opaque 防穿透；输入框自动聚焦 + 回车提交；Esc 关闭 |
+| 更新状态 | app.rs | 安装失败 Done 时复位 installing/update_progress |
+| 托盘/单实例 | host.rs | 消息缓冲 8 字节对齐；CreateMutex 失败不阻止启动 |
+| THRM | thrm.rs | CancelIoEx 后 GetOverlappedResult 等待排空，修复栈 UAF |
+| 更新解析 | update.rs | percent_decode 改字节解析（+单元测试）； | 
+| 配置 | config.rs | tmp + .bak + rename 原子写入 |
+| NV 曲线 | nvcurve.rs | 范围异常回退默认；core=0 清理旧 V/F delta |
+| 渐变灯 | extras.rs | 异常退出后 stop 仍恢复快照；exports_dir() 公开 |
+
+---
+
+## v10.21.16.83 更新（剩余项全部收口：RPC 鉴权 / 更新 SHA256 / 状态护栏 / 传感器补齐 / 性能，20:05）
+
+- **并发 3 Agent 实施**（fix-security / fix-sensors / fix-ui-perf），主线程整合并实测。
+- **本地 TCP RPC 鉴权**：daemon 启动用 BCryptGenRandom 生成 32 hex token，写入 `%LOCALAPPDATA%\JiaoLongControl\rpc-<port>.token`（回退配置目录）；TCP 请求必须带顶层 `"token"`，常量时间比对，错误 `未授权：缺少或错误的 RPC token`，同连接 3 次失败断开。GUI 进程内 `rpc_json` 不受影响；`jlcctl` 直调库不受影响。
+- **高危配置护栏**：TCP 来源（`trusted=false`，含 ImportConfig）若 `Battery.AllowWrite` false→true 拒绝（要求 `Battery.Enable` 确认流程）；GUI 进程内 trusted 路径正常保存。
+- **更新包 SHA256**：`ReleaseInfo` 读 GitHub asset `digest`（sha256:）或 `SHA256SUMS-v{ver}.txt`（64KB/6s 超时），仅允许本仓库 release 域名；`download_and_run` 流式纯 Rust SHA-256 校验，失败删除文件并复位状态；下载上限 256MB；发布脚本上传 `SHA256SUMS-v{ver}.txt` 并按 digest/hash 比较附件。
+- **硬件传感器**：`hardware_sensors` 改为真实数据组装（CPU Package 温度/功耗、GPU Core 温度/负载/时钟/功耗/风扇、EC TSR6..9、VRM VDD/SoC/MISC 温度与电压）；`TctlTdie` 对齐 EC TSR6；不伪造逐核温度/CCD/MaxVid（保持 0/—，只读接口不可得）。
+- **前端状态/性能**：
+  - Boot 配置失败不覆盖旧 cfg、不置 cfg_loaded；首启失败保持加载页并每 2s 自动重试（loading 页显示错误状态/重试文案与 toast）。
+  - 保存失败恢复 `cfg_dirty` 自动重试（同错误 toast 去重）；THRM 开关失败回滚；SceneApply 保存失败不再静默；安装进度安装期间全局拉取并带 active 观察防误判；Done 失败复位。
+  - 趋势图拆静态/悬停双层 canvas 缓存，序列改 `Arc<Vec<f32>>` 零拷贝切片，hover 不再清空静态曲线缓存。
+  - 电池历史 CSV 点击时懒生成；曲线编辑器 CursorLeft 提交最终值，`FcMove/FcInsert` 带目标曲线；自适应有效曲线每页只算一次；浅色主题橙字改深橙 #B45309。
+  - 隐藏态 1.5s 低频 `HiddenProbe` 兜底：托盘显示但未聚焦也能恢复轮询。
+- **后端稳健性**：AutoFan Start/Stop 串行化修复并发竞态；NVML / CPUPower PawnIO 初始化失败 30s 退避重试；WMI 释放遗漏与对象路径引号转义修复；Battery 状态错误路径不再等锁；传感器逐核行窄窗裁切修复；滑条标签自动换行。
+- **测试**：`cargo test -p jlc-hw --lib` 12 passed / 1 ignored；`cargo test -p jiaolongd --lib` 3 passed；运行时 RPC 攻击脚本（无 token/错 token/3 次断开/AllowWrite 提权/越界 SMU/CPU/风扇/路径越界/正常导出快照）全部 PASS；1320/1120 截图核对主机/传感器/风扇/趋势页。
+- **产物**：`dist/JiaoLongControl-v10.21.16.83_{full,update}.zip`（5.27MB）、`dist/JiaoLongControl-v10.21.16.83_Setup.exe`（6.40MB），主程序 11.13MB。
+- **剩余平台限制**：逐核温度 / CCD1·2 温度 / MaxVid / SSD·内存温度无只读接口，保持 `—`；本地同用户进程仍可读 token（同用户信任边界）。
+
+---
+
+## v10.21.16.84 更新（补齐剩余 4 个温度模块的安全只读接口，20:45）
+
+- **新增 `jlc-hw/src/therm.rs`**：全部只读、固定地址/寄存器/常量、无外部输入；不做任何硬件写入。
+  - **CCD1/CCD2 温度**：PawnIO `AMDFamily17.bin` `ioctl_read_smn` 只读 SMN `0x0005_9B08`（Model 0x61 Raphael/Dragon Range、0x44 Granite Ridge）或 `0x0005_9954`（其余 Zen），步进 `0x4`；解码 `(raw & 0xFFF)*0.125 - 305`，要求 bit11 有效位、结果 1..125°C（对齐 LHM `Amd17Cpu` / k10temp）。
+  - **MaxVid**：逐逻辑处理器只读 MSR `0xC001_0293`（HW P-State Status）`CurCpuVid[21:14]`，`V = 1.550 - 0.00625*VID` 取全核最大（对齐旧版 LHM `Core #N VID` 聚合）；`SetThreadAffinityMask` 切换后必定恢复原掩码（无法切换时仅读当前核，不错改亲和性）。仅 `ReadMsr`，不写 MSR。
+  - **逐核温度**：Zen4 无真实逐核温度传感器；`core_temperature()` 按核心所属 CCD 取对应 Tdie 代理（12 核 = 前 6 核 CCD0 / 后 6 核 CCD1，仅一个 CCD 有效时全核取 CCD0），与 `extras::core_topology` 分组口径一致；`MaxCoreTemp` 取各核代理最大值。不伪造独立数值。
+  - **SSD 温度**：`IOCTL_STORAGE_QUERY_PROPERTY(StorageDeviceTemperatureProperty=52)` 只读句柄（`dwDesiredAccess=0`、共享读写删），解析 `STORAGE_TEMPERATURE_DATA_DESCRIPTOR` 复合温度 + 警告/临界上限，`StorageDeviceProperty` 取型号/固件；普通权限可用，非管理员已实测两块 NVMe。
+  - **DDR5 内存条温度**：新增随包模块 `Drivers/PawnIO/SmbusPIIX4.bin`（PawnIO 模块，与现有 PawnIO.LICENSE.txt 同许可），`ioctl_piix4_port_sel(0/1)` + `ioctl_smbus_xfer` 只读扫描 SMBus 0x50..0x57：校 SPD Hub `0x00/0x01=0x51/0x18`、`0x05` bit1 支持测温、`0x1A==0` 测温使能、`0x0B & 7 == 0` 当前页为 0（不写 MR11 切页，页非 0 直接跳过），读字寄存器 `0x31`，解码 `0.0625°C` 步进 + bit12 符号位；打开失败 30s 退避，发现列表缓存，读失败下次重扫。
+  - 缓存：CPU 1.5s、存储 2s；PawnIO 复用 `cpupower.rs` 的 `AMDFamily17.bin` 句柄与锁（新增 `read_msr_raw/read_smn_raw`）。
+- **快照接线（`snapshot.rs`）**：`Ccd1Temp/Ccd2Temp/MaxVid/CoreSensors[].Temperature/MaxCoreTemp` 全部填真实只读值（PawnIO 不可用/无权限时仍为 0 → 前端 `—`）；`hardware_sensors` 追加 `Storage`（Composite/Warning/Critical Temperature，名称含型号/固件）与 `Memory`（`DIMM @0x50` 等，DIMM Temperature）分组。
+- **前端**：传感器页 `hw_sensors_card` 按 Type 显示单位（°C/W/V/MHz/RPM/%/x），不再显示 `xx.xx Temperature`；`Vcore / Max VID` 任一为 0 时显示 `—`。
+- **顺带修复**：`smu::detect_family` 之前按 Identifier 里所有数字取前两位（`AMD64 Family 25 Model 97` 会误读成 64/25），改为按 `Family`/`Model` 标签后数字解析；本机 7845HX 判定不变（仍 `AM5_V1`）。
+- **CLI**：`jlcctl temps` 输出 CCD1/2、MaxVid、SSD（型号/温度/上限）、DDR5 DIMM 温度，便于管理员态实测。
+- **测试**：`cargo test -p jlc-hw --lib` 17 passed / 1 ignored（新增 CCD 解码、DDR5 温度解码（含负温）、VID 换算、逐核代理拓扑、Identifier 解析单测）；`cargo check --workspace` 通过；普通权限实测 `jlcctl temps`：SSD 两块 NVMe 读到真实温度与告警上限，CCD/MaxVid 因非管理员无法打开 PawnIO 按设计为 0（不 panic）。
+- **待管理员实测**：CCD 寄存器 / 逐核 MSR VID / SMBus SPD5118 三条 PawnIO 路径需管理员（应用本身 `requireAdministrator`，正常运行即具备；`jlcctl temps` 需管理员终端）。
+- **产物**：`dist/JiaoLongControl-v10.21.16.84_Setup.exe`（6.41MB）、`full/update.zip`（5.3MB）、`SHA256SUMS-v10.21.16.84.txt`。
+
+---
+
+## v10.21.16.85 更新（THRM 状态自洽 + 曲线节点精确编辑 + UI 动画体系，01:05）
+
+- **THRM 双向联动卡片状态自洽（修「未检测到设备」与开关自相矛盾）**
+  - 根因：设置页从未拉取 THRM 状态 —— `fetch_tick` 里 `Page::Settings` 分支是空的，`fetch_page_initial` 只抓 `AutoStart/Backups`，`thrm_present` 恒为 false，卡片永远显示「未检测到设备」；同时 `daemon` 侧 `tick()` 只在联动已 `started` 时刷新 `device_present/connected`，未启用时更不会更新。
+  - 修复：`fetch_page_initial` 进页首刷 `ThrmLink.GetState` + `ThrmLink.DetectDevice`；`fetch_tick` 在设置页低频刷新（2s 拉状态、6s 拉探测），风扇曲线页 6s 拉一次探测；`ExtraKind::ThrmState` 同步 `DevicePresent/DeviceName`。
+  - 卡片文案分支：设备徽标 `已检测到 {name}` / `未检测到设备`；服务态 `服务运行中/服务未运行`；连接态 `已连接/未连接`；联动开关文案 `联动已关闭` / `已开启 · 等待设备` / `联动已启用` / `已启用 · 未连接`；`已开启联动但未检测到设备` 时追加提示条「接入后会自动开始同步」。
+  - 实测：管理员态 daemon 实测 `DevicePresent=true / Connected=true / Running=true / DeviceName=BS3PRO`；非管理员进程无法访问 THRM 命名管道，探测返回「未检测到 THRM Core」，卡片正确显示「已开启 · 等待设备」。
+- **风扇曲线节点精确数值编辑（恢复被移除的参数编辑能力）**
+  - 画布左键命中节点 → `Msg::FcNodeSel(Some(idx))`，选中节点常驻外光环（r=14 半透明 + r=10.5 粗描边 + 更大实心点），静态层缓存 hash 加入 `selected` 保证选中变化即刷新；单击/双击空白取消选中，双击绘图区仍为添加节点，右键删除。
+  - 画布下方新增节点参数栏：未选中时一行提示；选中后显示 `节点 #N` 徽标 + `当前 X°C · Y RPM` + 温度/转速输入框 + `−/＋` 步进（温度 ±1°C、转速 ±100 RPM）+ `应用` / `删除节点` 按钮 + 生效方式与限制说明（30–110°C / 0–6800 RPM、相邻节点至少间隔 1°C）。
+  - 数值写入走 `fc_set_point()`：范围钳制 + 与相邻节点保持 ≥1°C 间距，命中即置脏并同步合并模式下的 GPU 曲线；输入框用独立 `Id`（`fc-temp-edit`/`fc-rpm-edit`）与 `on_submit(FcParamApply)`，不与弹窗输入框冲突。
+- **UI 动画体系（新增 `anim.rs` 动画时钟）**
+  - 自建 `Msg::AnimTick`（真实 dt 推进，`iced::time::every(16ms)` 仅在 `App::animating()` 为真时订阅 → 动画结束自动退订、隐藏到托盘期间零唤醒）。
+  - 侧边栏展开/收起：指数缓出（τ=50ms，约 240ms 走完 99%，残差 ≤0.4% 吸附），宽度 78↔236 连续插值，导航文字固定宽 + 裁剪淡入 + 7px 滑入，图标前导偏移插值，分组标签高度 13↔23 过渡，折叠箭头改 canvas 自绘双折线按 `π(1-s)` 旋转（中途不换字形）。
+  - 页面切换 0.22s 淡入 + 上移；弹窗 0.16s 遮罩淡入 + 卡片上滑（新增 `Pal::with_alpha` 使强调色渐变/按钮高光同步淡入）；Toast 入场 0.18s 上滑淡入、退场 0.16s 上移淡出；加载页旋转彗星弧 + 呼吸脉冲。
+- **测试**：`cargo check -p jiaolong-ice` 通过（仅 jlc-hw/jiaolongd 既有 warning）；实机截图核对设置页 THRM 卡片、风扇曲线页节点参数栏（节点 #1 / 30°C / 1500 RPM）、侧边栏展开动画逐帧（宽度连续过渡、文字淡入淡出）。
+- **产物**：`dist/JiaoLongControl-v10.21.16.85_Setup.exe`（6.42MB）、`full/update.zip`（5.31MB）、`SHA256SUMS-v10.21.16.85.txt`；主程序 11,184,128 B（清单 `requireAdministrator`）。

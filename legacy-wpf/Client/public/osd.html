@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OSD</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  }
+  body {
+    width: 480px;
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #stage {
+    position: relative;
+    width: 480px;
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    will-change: transform, opacity;
+  }
+  #glow {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 360px;
+    height: 140px;
+    transform: translate(-50%, -50%);
+    border-radius: 80px;
+    background: radial-gradient(ellipse at center,
+      color-mix(in srgb, var(--accent, #3B82F6) 42%, transparent) 0%,
+      transparent 70%);
+    filter: blur(18px);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  #pill {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 236px;
+    max-width: 404px;
+    box-sizing: border-box;
+    padding: 13px 20px 13px 15px;
+    border-radius: 26px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: linear-gradient(180deg, rgba(25, 25, 32, 0.96) 0%, rgba(13, 13, 18, 0.93) 100%);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    opacity: var(--panel-opacity, 0.9);
+  }
+  #icon {
+    flex: none;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent, #3B82F6);
+    background: color-mix(in srgb, var(--accent, #3B82F6) 20%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent, #3B82F6) 45%, transparent);
+    box-shadow: 0 0 16px color-mix(in srgb, var(--accent, #3B82F6) 35%, transparent);
+    font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets', sans-serif;
+    font-size: 20px;
+    line-height: 1;
+  }
+  #body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  #title {
+    font-size: 11px;
+    line-height: 1.2;
+    letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.55);
+    white-space: nowrap;
+  }
+  #subtitle {
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #subtitle.long {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  #track {
+    margin-top: 5px;
+    height: 5px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  #fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 99px;
+    background: linear-gradient(90deg,
+      color-mix(in srgb, var(--accent, #3B82F6) 70%, #fff 0%),
+      var(--accent, #3B82F6));
+    transition: width 110ms linear;
+  }
+  #track.hidden { display: none; }
+  #pill.temp #icon { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 12px color-mix(in srgb, #EF4444 40%, transparent); }
+    50% { box-shadow: 0 0 26px color-mix(in srgb, #EF4444 85%, transparent); }
+  }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <div id="glow"></div>
+    <div id="pill">
+      <div id="icon"><span id="glyph"></span></div>
+      <div id="body">
+        <div id="title"></div>
+        <div id="subtitle"></div>
+        <div id="track"><div id="fill"></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const stage = document.getElementById('stage');
+      const pill = document.getElementById('pill');
+      const title = document.getElementById('title');
+      const subtitle = document.getElementById('subtitle');
+      const glyph = document.getElementById('glyph');
+      const track = document.getElementById('track');
+      const fill = document.getElementById('fill');
+      let anim = null;
+      let timers = [];
+
+      function clearTimers() {
+        for (const t of timers) clearTimeout(t);
+        timers = [];
+      }
+
+      window.__osdShow = function (d) {
+        if (!d) return;
+        clearTimers();
+        const zoom = Math.max(1, Math.min(2, Number(d.zoom) || 1.5));
+        document.body.style.zoom = String(zoom);
+        const accent = d.accent || '#3B82F6';
+        stage.style.setProperty('--accent', accent);
+        pill.style.setProperty('--accent', accent);
+        pill.style.setProperty('--panel-opacity', String(d.opacity == null ? 0.9 : d.opacity));
+        pill.classList.toggle('temp', d.kind === 'temp');
+        glyph.textContent = d.glyph || '';
+        title.textContent = d.title || '';
+        subtitle.textContent = d.subtitle || '';
+        subtitle.classList.toggle('long', (d.subtitle || '').length > 22);
+        if (d.bar === null || d.bar === undefined) {
+          track.classList.add('hidden');
+        } else {
+          track.classList.remove('hidden');
+          const pct = Math.max(0, Math.min(1, Number(d.bar))) * 100;
+          fill.style.width = pct + '%';
+          fill.style.opacity = d.muted ? '0.45' : '1';
+        }
+
+        const animMs = Math.max(120, Number(d.animMs) || 480);
+        const durMs = Math.max(300, Number(d.durMs) || 2000);
+        if (anim) { try { anim.cancel(); } catch (e) {} }
+        anim = stage.animate(
+          [
+            { opacity: 0, transform: 'translateY(-6px) scale(0.92)' },
+            { opacity: 1, transform: 'translateY(0) scale(1)' },
+          ],
+          { duration: animMs, easing: 'cubic-bezier(0.22, 0.8, 0.24, 1)', fill: 'both' }
+        );
+        timers.push(setTimeout(function () {
+          if (anim) { try { anim.cancel(); } catch (e) {} }
+          anim = stage.animate(
+            [
+              { opacity: 1, transform: 'scale(1)' },
+              { opacity: 0, transform: 'scale(0.96)' },
+            ],
+            { duration: animMs, easing: 'ease-in', fill: 'both' }
+          );
+        }, animMs + durMs));
+      };
+
+      try {
+        if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {
+          window.__TAURI_INTERNALS__.invoke('osd_ready');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

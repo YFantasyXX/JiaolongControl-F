@@ -1,0 +1,11 @@
+# Windows GNU 工具链构建配置（仅影响 x86_64-pc-windows-gnu 目标）。
+#
+# 原因: MinGW 自带的 ld.exe 依赖外部 dlltool 生成 import lib,
+# 且部分环境下 ld 生成的 PE 在 pre-main 阶段崩溃。改用 Rust 自带的
+# rust-lld（LLD, 同一 LLVM 家族, 支持 --out-implib）作为链接器,
+# 产物更快也更稳, 且不依赖系统 MinGW。
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld.exe"
+# linker-flavor 不是 cargo 的合法键（会报 "expected a table"），只能通过
+# rustflags 传给 rustc: -C linker-flavor=ld.lld
+rustflags = ["-C", "linker-flavor=ld.lld"]

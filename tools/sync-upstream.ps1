@@ -31,7 +31,8 @@ Set-Location $repoRoot
 $upstreamUrl = 'https://ghfast.top/https://github.com/GaoXanSheng/JiaolongControl.git'
 $upBranch = 'windows/X86-64'
 $upRef = "upstream/$upBranch"
-$csprojRel = 'JiaoLongControl/JiaoLongControl.csproj'
+$csprojRel = 'JiaoLongControl/JiaoLongControl.csproj'   # 上游仍是 WPF 工程, 只读它取上游版本
+$versionRel = 'JiaoLongControl/VERSION'                 # 纯 Rust fork 版本号文件
 
 function Get-AppVersionFromText([string[]]$lines) {
     $text = ($lines -join "`n")
@@ -63,14 +64,14 @@ $upVer = ''
 $upLines = & git show "${upRef}:$csprojRel" 2>$null
 if ($LASTEXITCODE -eq 0 -and $upLines) { $upVer = Get-AppVersionFromText $upLines }
 $curVer = ''
-$curLines = Get-Content (Join-Path $repoRoot $csprojRel) -Encoding UTF8
-$curVer = Get-AppVersionFromText $curLines
+$versionFile = Join-Path $repoRoot $versionRel
+if (Test-Path $versionFile) { $curVer = (Get-Content $versionFile -Raw).Trim() }
 
 Write-Host ""
 Write-Host "当前分支      : $curBranch"
 Write-Host "上游最新提交  : $(& git log -1 --format='%h %ad %s' --date=short $upRef)"
 Write-Host "上游 AppVersion : $upVer"
-Write-Host "本 fork 版本   : $curVer"
+Write-Host "本 fork 版本   : $curVer  ($versionRel)"
 Write-Host "待合并上游提交 : $behind 个 (本分支领先上游 $ahead 个)"
 Write-Host ""
 
@@ -101,7 +102,7 @@ if ($LASTEXITCODE -ne 0) {
     foreach ($f in $conflicts) { Write-Host "  - $f" }
     Write-Host ""
     Write-Host "冲突热点参考 FORK-NOTES.md 第七节: AutoFanControl.cs / JiaoLongConfig.cs / FanCurveEditor 相关。"
-    Write-Host "解决后执行: git add -A; git commit; 再按上游版本对齐 AppVersion 前三段 + 第四段 .1"
+    Write-Host "解决后执行: git add -A; git commit; 再按上游版本对齐 JiaoLongControl/VERSION 前三段 + 第四段 .1"
     exit 2
 }
 
@@ -120,22 +121,16 @@ if ($AlignVersion) {
         exit 0
     }
     $aligned = "$($parts[0]).$($parts[1]).$($parts[2]).1"
-    $full = Join-Path $repoRoot $csprojRel
-    $raw = Get-Content $full -Raw -Encoding UTF8
-    $new = [regex]::Replace($raw, '<AppVersion>[^<]+</AppVersion>', "<AppVersion>$aligned</AppVersion>", 1)
-    if ($new -eq $raw) {
-        Write-Warning "未在 $csprojRel 中找到 AppVersion。"
-    } else {
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText($full, $new, $utf8NoBom)
-        Write-Host "[version] AppVersion 已对齐为 $aligned (前三段=上游 $clean, 第四段回到 1)"
-    }
+    $full = Join-Path $repoRoot $versionRel
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($full, "$aligned`n", $utf8NoBom)
+    Write-Host "[version] $versionRel 已对齐为 $aligned (前三段=上游 $clean, 第四段回到 1)"
 }
 
 Write-Host ""
 Write-Host "后续步骤:"
 Write-Host "  1. 核对冲突热点与 FORK-NOTES 改动是否保留完整"
 Write-Host "  2. 更新 README/FORK-NOTES 版本号说明（如上游段位变化）"
-Write-Host "  3. ./tools/pack-release.ps1 -Build -Installer -DotnetRoot tools\dotnet8"
+Write-Host "  3. ./tools/pack-release.ps1 -Build -Installer"
 Write-Host "  4. 提交并推送 fork: git push fork $upBranch"
 exit 0

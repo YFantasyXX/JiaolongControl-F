@@ -37,9 +37,9 @@
   <a href="https://qm.qq.com/q/4ase4LoAJi">
     <img src="https://img.shields.io/badge/QQ%20群-蛟龙工具箱问题反馈-EB1923?logo=tencentqq&logoColor=white" alt="QQ Group">
   </a>
-  <img src="https://img.shields.io/badge/.NET-8.0_WPF-512BD4?logo=dotnet" alt=".NET">
-  <img src="https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs" alt="Vue">
-  <img src="https://img.shields.io/badge/WebView2-前端宿主-0078D7?logo=microsoftedge&logoColor=white" alt="WebView2">
+  <img src="https://img.shields.io/badge/Rust-1.100-000000?logo=rust" alt="Rust">
+  <img src="https://img.shields.io/badge/iced-0.14-2E7D32" alt="iced">
+  <img src="https://img.shields.io/badge/UI-Rust%20原生界面-333333?logo=rust" alt="Rust UI">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
 </p>
 
@@ -58,27 +58,31 @@
 
 ## 开发
 
+> 本分支已重构为**纯 Rust 应用**：**iced 0.14 原生界面 + 进程内 Rust daemon + Rust 硬件层**
+> （无 WebView、无 JS、无 .NET 运行时），全部源码在 `JiaoLongControl/rust/`，配置文件格式保持不变。
+> 迁移细节与性能数据见 [FORK-NOTES.md](FORK-NOTES.md) 的「iced 原生宿主」章节。
+
 ```bash
-# 前端开发（需要 Node.js 20.19+ / 22.12+）
-cd JiaoLongControl/Client
-npm install
-npm run dev
+# 构建 iced 宿主（Windows GNU 工具链，自动探测 cargo / windres / NDK clang）
+./tools/build-ice.ps1
 
-# 后端构建（需要 .NET 8 SDK，目标平台 x64）
-dotnet build JiaoLongControl.sln -p:Platform=x64
+# 打包（full zip / update zip / Inno Setup 安装包）
+./tools/pack-release.ps1 -Build -Installer
 
-# 发布
-dotnet publish JiaoLongControl/JiaoLongControl.csproj -c Release
+# 发布 GitHub Release
+./tools/publish-release.ps1 -Publish
 ```
 
-- 前端开发时 Vite dev server 运行在 `localhost:5173`，后端 WebView2 在开发模式下指向该地址
+- 界面层：`crates/jiaolong-ice`（iced 0.14，纯 Rust；daemon 在进程内运行，零 TCP、零额外进程）
+- 硬件访问层：`crates/jlc-hw`（EC / 内核驱动、PawnIO SMU、NVAPI、电池、温度墙、THRM）
 - 调试 SMU 功能请安装 PawnIO；EC / 风扇功能依赖随包分发的 `JiaoLongDriver64` 驱动
 - 程序清单要求**管理员权限**运行（硬件访问所需）
 - 配置文件位于程序目录 `config/config.yaml`，字段含义见文件内注释
+- 旧的 WPF/Vue 源码已移至 `legacy-wpf/` 归档（不参与构建），`rust/crates/legacy-tauri-host/` 同样仅存档
 
 ### 版本号规则
 
-版本号唯一来源是 `JiaoLongControl/JiaoLongControl.csproj` 的 `AppVersion`（如 `10.21.16.8`），发布与安装包版本均自动读取。
+版本号唯一来源是 `JiaoLongControl/VERSION`（如 `10.21.16.8`），构建脚本、安装包与运行时版本均自动读取。
 
 本分支使用**四段**版本号，前三位与上游一致、第四位是本分支的修订号：
 
