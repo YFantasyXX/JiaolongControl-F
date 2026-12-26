@@ -23,8 +23,13 @@ const WM_LBUTTONDBLCLK: usize = 0x0203;
 const WM_RBUTTONUP: usize = 0x0205;
 const WM_CONTEXTMENU: usize = 0x007B;
 const WM_POWERBROADCAST: u32 = 0x0218;
+const WM_TIMER: u32 = 0x0113;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const PBT_APMRESUMESUSPEND: usize = 0x0007;
+const TRAY_TIMER_ID: usize = 1;
+const TRAY_TIMER_MS: u32 = 2000;
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x0002;
 const MF_STRING: u32 = 0x0000;
 const MF_GRAYED: u32 = 0x0001;
 const MF_CHECKED: u32 = 0x0008;
@@ -111,10 +116,17 @@ extern "system" {
     fn TrackPopupMenu(menu: isize, flags: u32, x: i32, y: i32, reserved: i32, hwnd: isize, rect: *const c_void) -> i32;
     fn DestroyMenu(menu: isize) -> i32;
     fn GetCursorPos(pt: *mut POINT) -> i32;
+    fn WindowFromPoint(pt: POINT) -> isize;
+    fn GetClassNameW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
     fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lp: isize) -> i32;
     fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
     fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
     fn IsWindowVisible(hwnd: isize) -> i32;
+    fn OpenClipboard(hwnd: isize) -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, mem: isize) -> isize;
+    fn CloseClipboard() -> i32;
+    fn SetTimer(hwnd: isize, id: usize, elapse: u32, timer_proc: Option<unsafe extern "system" fn(isize, u32, usize, u32)>) -> usize;
 }
 
 #[link(name = "shell32")]
@@ -136,6 +148,10 @@ extern "system" {
     fn GetLastError() -> u32;
     fn SetLastError(err: u32);
     fn GetCurrentProcessId() -> u32;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
+    fn GlobalLock(hmem: isize) -> *mut c_void;
+    fn GlobalUnlock(hmem: isize) -> i32;
+    fn GlobalFree(hmem: isize) -> isize;
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -234,6 +250,57 @@ pub fn exit_app() {
         crate::rpc::shutdown(st);
     }
     std::process::exit(0);
+}
+
+/// 写入剪贴板（CF_UNICODETEXT）；调用方需在 OpenClipboard 成功后调用，自身不关闭剪贴板
+unsafe fn clipboard_write(s: &str) -> Result<(), String> {
+    if EmptyClipboard() == 0 {
+        return Err(format!("EmptyClipboard 失败 (错误码 {})", GetLastError()));
+    }
+    if s.is_empty() {
+        return Ok(());
+    }
+    let units: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = units.len() * 2;
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if hmem == 0 {
+        return Err(format!("GlobalAlloc 失败 (错误码 {})", GetLastError()));
+    }
+    let dst = GlobalLock(hmem) as *mut u16;
+    if dst.is_null() {
+        let err = GetLastError();
+        GlobalFree(hmem);
+        return Err(format!("GlobalLock 失败 (错误码 {})", err));
+    }
+    std::ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
+    GlobalUnlock(hmem);
+    // 成功后内存块归系统所有，失败时需自行释放
+    if SetClipboardData(CF_UNICODETEXT, hmem) == 0 {
+        let err = GetLastError();
+        GlobalFree(hmem);
+        return Err(format!("SetClipboardData 失败 (错误码 {})", err));
+    }
+    Ok(())
+}
+
+/// 将文本写入系统剪贴板（供“复制诊断报告”等使用）
+pub fn set_clipboard_text(s: &str) -> Result<(), String> {
+    unsafe {
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(0) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return Err(format!("OpenClipboard 失败 (错误码 {})", GetLastError()));
+        }
+        let res = clipboard_write(s);
+        CloseClipboard();
+        res
+    }
 }
 
 fn find_cfg<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
@@ -359,8 +426,136 @@ fn show_tray_menu(hwnd: isize) {
     }
 }
 
+/// 光标是否位于任务栏 / 托盘溢出区 / 托盘提示气泡上。
+/// 隐藏到托盘时只有悬停托盘图标才刷新提示，其余时间保持零唤醒（不请求传感器快照）。
+fn cursor_over_tray() -> bool {
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            return false;
+        }
+        let h = WindowFromPoint(pt);
+        if h == 0 {
+            return false;
+        }
+        let mut buf = [0u16; 128];
+        let n = GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32);
+        if n <= 0 {
+            return false;
+        }
+        let cls = String::from_utf16_lossy(&buf[..n as usize]);
+        matches!(
+            cls.as_str(),
+            "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "NotifyIconOverflowWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
+                | "tooltips_class32"
+        )
+    }
+}
+
+/// 定时刷新托盘悬停提示：CPU/GPU 温度与功耗、双风扇转速、EC 四路温度
+fn update_tray_tip(hwnd: isize) {
+    // 窗口隐藏且光标不在托盘区域时跳过采集：保持「隐藏到托盘零唤醒」
+    if !main_window_visible() && !cursor_over_tray() {
+        return;
+    }
+    let snap = call_data("Sensor.GetSnapshot", json!({})).unwrap_or(Value::Null);
+    if !snap.is_object() {
+        return;
+    }
+    let cpu_t = find_cfg(&snap, "Cpu.Temperature").and_then(Value::as_i64).unwrap_or(-1);
+    let cpu_p = find_cfg(&snap, "Cpu.PackagePower").and_then(Value::as_f64).unwrap_or(0.0);
+    let gpu_t = find_cfg(&snap, "Gpu.Temperature").and_then(Value::as_f64).unwrap_or(0.0);
+    let gpu_p = find_cfg(&snap, "Gpu.PowerW").and_then(Value::as_f64).unwrap_or(0.0);
+    let cf = find_cfg(&snap, "Fans.CpuRpm").and_then(Value::as_i64).unwrap_or(0);
+    let gf = find_cfg(&snap, "Fans.GpuRpm").and_then(Value::as_i64).unwrap_or(0);
+
+    let cpu_t_s = if cpu_t > 0 && cpu_t < 150 {
+        format!("{}°C", cpu_t)
+    } else {
+        "--".to_string()
+    };
+    let gpu_t_s = if gpu_t > 0.0 && gpu_t < 150.0 {
+        format!("{:.0}°C", gpu_t)
+    } else {
+        "--".to_string()
+    };
+    let mut text = String::new();
+    text.push_str(APP_TITLE);
+    text.push_str("\r\n");
+    text.push_str(&format!("CPU {} {:.0}W · GPU {} {:.0}W", cpu_t_s, cpu_p, gpu_t_s, gpu_p));
+    text.push_str("\r\n");
+    text.push_str(&format!("风扇 {} / {} RPM", cf, gf));
+
+    let ec_val = |path: &str| -> Option<i64> {
+        find_cfg(&snap, path)
+            .and_then(Value::as_i64)
+            .filter(|v| *v > 0 && *v < 150)
+    };
+    let ec = [
+        ec_val("Cpu.EcTsr2"),
+        ec_val("Cpu.EcTsr3"),
+        ec_val("Cpu.EcTsr4"),
+        ec_val("Cpu.EcTsr5"),
+    ];
+    if ec.iter().any(|v| v.is_some()) {
+        let s: Vec<String> = ec
+            .iter()
+            .map(|v| match v {
+                Some(x) => x.to_string(),
+                None => "-".to_string(),
+            })
+            .collect();
+        text.push_str("\r\n");
+        text.push_str(&format!("EC {}°C", s.join("/")));
+    }
+
+    // 编码为 UTF-16 并截断到最多 127 个单元（留 1 个结尾 0），避免截断在高位代理项之后
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() > 127 {
+        units.truncate(127);
+        if let Some(&last) = units.last() {
+            if (0xD800..=0xDBFF).contains(&last) {
+                units.pop();
+            }
+        }
+    }
+    let mut tip = [0u16; 128];
+    for (i, c) in units.iter().enumerate() {
+        tip[i] = *c;
+    }
+    let d = NotifyIconDataW {
+        cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
+        hwnd,
+        uid: 1,
+        uflags: NIF_TIP,
+        ucallback_message: WM_APP_TRAY,
+        hicon: 0,
+        sz_tip: tip,
+        dw_state: 0,
+        dw_state_mask: 0,
+        sz_info: [0; 256],
+        u_version: 0,
+        sz_info_title: [0; 64],
+        dw_info_flags: 0,
+        guid_item: [0; 16],
+        h_balloon_icon: 0,
+    };
+    unsafe {
+        Shell_NotifyIconW(NIM_MODIFY, &d);
+    }
+}
+
 unsafe extern "system" fn tray_wnd_proc(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
+        WM_TIMER => {
+            if wp == TRAY_TIMER_ID {
+                update_tray_tip(hwnd);
+            }
+            0
+        }
         WM_APP_TRAY => {
             let ev = lp as usize;
             if ev == WM_LBUTTONDBLCLK {
@@ -433,6 +628,8 @@ fn run_tray_thread() {
             }
         }
         Shell_NotifyIconW(NIM_ADD, &data);
+        // 定时刷新悬停提示（温度/功耗/风扇/EC）
+        SetTimer(hwnd, TRAY_TIMER_ID, TRAY_TIMER_MS, None);
         #[repr(align(8))]
         struct MsgBuf([u8; 96]);
         let mut msg = MsgBuf([0u8; 96]);

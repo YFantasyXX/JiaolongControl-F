@@ -157,6 +157,8 @@ pub struct SceneProfile {
     pub gpu_clock_max: i32,
     pub memory_clock_max: i32,
     pub fan_profile: String,
+    /// 场景激活后执行的外部命令（经 cmd /C 无窗口后台执行；空 = 不执行）
+    pub on_activate_command: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

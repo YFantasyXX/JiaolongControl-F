@@ -1,7 +1,7 @@
 //! 主页：CPU/GPU 实时卡片、性能模式、风扇概览、场景模式、系统信息、逐核监控、存储监控、场景管理。
 
-use iced::widget::{Space, column, container, row, text};
-use iced::{Alignment, Color, Length};
+use iced::widget::{Space, column, container, row, text, text_input};
+use iced::{Alignment, Border, Color, Length};
 use serde_json::{json, Value};
 
 use crate::app::{Act, App, Msg, TextPurpose};
@@ -322,6 +322,32 @@ fn storage_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     card(pal, column(col).spacing(7).width(Length::Fill))
 }
 
+/// 场景「切换时命令」输入框：独立 Id（不与弹窗输入冲突），宽度随卡片自适应
+fn cmd_input<'a>(pal: Pal, i: usize, value: &'a str) -> El<'a> {
+    text_input("（可选）激活后执行的命令 / 脚本路径", value)
+        .id(iced::widget::Id::from(format!("scene-cmd-{i}")))
+        .on_input(move |v| Msg::Cfg(format!("Scenes.Scenes.{i}.OnActivateCommand"), json!(v)))
+        .size(12)
+        .padding([6, 8])
+        .width(Length::Fill)
+        .style(move |_theme, status| {
+            let focused = matches!(status, text_input::Status::Focused { .. });
+            text_input::Style {
+                background: mix(pal.panel_hi, pal.panel, 0.35).into(),
+                border: Border {
+                    color: if focused { pal.accent } else { pal.border },
+                    width: 1.0,
+                    radius: 9.0.into(),
+                },
+                icon: pal.sub,
+                placeholder: pal.dim,
+                value: pal.text,
+                selection: pal.accent.scale_alpha(0.5),
+            }
+        })
+        .into()
+}
+
 fn scene_manage<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let scenes = J::arr(&app.cfg, "Scenes.Scenes");
     let cpu_opts: Vec<Opt> = J::arr(&app.cfg, "Cpu.Profiles")
@@ -353,6 +379,8 @@ fn scene_manage<'a>(app: &'a App, pal: Pal) -> El<'a> {
         let fan_sel = J::s(sc, "FanProfile");
         let gpu_max = J::iv(sc, "GpuClockMax");
         let mem_max = J::iv(sc, "MemoryClockMax");
+        // 直接借用配置里的命令原文（生命周期随 app.cfg），不复制临时 String
+        let cmd = sc.get("OnActivateCommand").and_then(Value::as_str).unwrap_or("");
         items.push(
             column![
                 row![
@@ -399,11 +427,19 @@ fn scene_manage<'a>(app: &'a App, pal: Pal) -> El<'a> {
                     "MHz",
                     move |v| Msg::Cfg(format!("Scenes.Scenes.{i}.MemoryClockMax"), json!(v)),
                 ),
+                row![
+                    text("切换时命令").size(11).color(pal.dim),
+                    Space::new().width(Length::Fixed(8.0)),
+                    cmd_input(pal, i, cmd),
+                ]
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
             ]
             .spacing(6)
             .into(),
         );
     }
+    items.push(desc(pal, "切换时命令：场景应用完成后经系统命令行无窗口后台执行，例如 C:\\scripts\\game.bat；最多 500 字符，失败不影响场景切换。").into());
     items.push(desc(pal, "提示：GPU/显存上限为 0 表示不封顶。修改后可点「保存场景」立即落盘，切换场景会同时应用 CPU 档位、GPU 封顶与风扇方案。").into());
     card(pal, column(items).spacing(10).width(Length::Fill))
 }

@@ -212,6 +212,9 @@ pub struct Snap {
     pub max_freq_mhz: i32,
     pub cpu_turbo: bool,
     pub ec_tsr: [f64; 4],
+    /// EC 低段 TSR2..TSR5（0x8418..0x841B，布局推断；无效为 0）
+    pub ec_tsr_aux: [f64; 4],
+    pub ec_cpu_thermometer: f64,
     pub vrm_vdd: f64,
     pub vrm_soc: f64,
     pub vrm_misc: f64,
@@ -418,6 +421,13 @@ impl Snap {
                 pf(&cpu, "EcTsr8"),
                 pf(&cpu, "EcTsr9"),
             ],
+            ec_tsr_aux: [
+                pf(&cpu, "EcTsr2"),
+                pf(&cpu, "EcTsr3"),
+                pf(&cpu, "EcTsr4"),
+                pf(&cpu, "EcTsr5"),
+            ],
+            ec_cpu_thermometer: pf(&cpu, "EcCpuThermometer"),
             vrm_vdd: pf(&cpu, "VrmVddTemp"),
             vrm_soc: pf(&cpu, "VrmSocTemp"),
             vrm_misc: pf(&cpu, "VrmMiscTemp"),
@@ -741,6 +751,7 @@ pub enum Act {
     CreateBackup,
     ListBackups,
     RunDiag,
+    EcScan,
     UpdateCheck,
     UpdateInstall(bool),
     UpdateProgress,
@@ -983,6 +994,14 @@ fn run_act(state: &jiaolongd::State, act: &Act) -> (bool, String) {
             }
             Err(e) => (false, e),
         },
+        Act::EcScan => match rpc::call_no_params(state, "Maintenance.EcScan") {
+            Ok(d) => {
+                let ready = d.get("EcReady").and_then(Value::as_bool).unwrap_or(false);
+                let msg = if ready { "EC 只读扫描完成".to_string() } else { "EC 扫描部分失败（见下方）".to_string() };
+                (true, format!("\u{1}ecscan\u{1}{}\u{1}{}", msg, d))
+            }
+            Err(e) => (false, e),
+        },
         Act::UpdateCheck => match rpc::call_no_params(state, "Update.Check") {
             Ok(d) => {
                 let has = d.get("HasUpdate").and_then(Value::as_bool).unwrap_or(false);
@@ -1031,12 +1050,12 @@ fn run_act(state: &jiaolongd::State, act: &Act) -> (bool, String) {
             }
         }
         Act::SceneApply { cfg, name } => {
+            // 先把前端刚编辑的配置（含场景钩子命令等）落盘，再让 daemon 按最新配置应用场景
+            if let Err(e) = save_cfg(state, cfg) {
+                return (false, format!("保存场景配置失败: {e}"));
+            }
             match rpc::call(state, "Scene.Apply", json!({ "Name": name })) {
-                Ok(_) => match save_cfg(state, cfg) {
-                    Ok(()) => (true, format!("已切换到场景「{name}」")),
-                    // 保存失败不能报成功：提示失败并由 Msg::Done 恢复 cfg_dirty，下个 Tick 自动重试保存
-                    Err(e) => (false, format!("已切换到场景「{name}」，但保存配置失败: {e}")),
-                },
+                Ok(_) => (true, format!("已切换到场景「{name}」")),
                 Err(e) => (false, e),
             }
         }
@@ -1139,6 +1158,17 @@ pub enum Msg {
     FcParamApply,
     /// 选中节点微调（温度步进, 转速步进）
     FcParamStep(i32, i32),
+    /// 曲线编辑撤销 / 重做 / 复制 / 粘贴节点
+    FcUndo,
+    FcRedo,
+    FcCopy,
+    FcPaste,
+    /// GPU 超频预设（核心偏移, 显存偏移；按驱动允许范围钳制）
+    GpuPreset(i32, i32),
+    /// GPU 超频验证回包：res 为驱动当前生效偏移；want 为当时实际下发的偏移
+    GpuVerifyResult(Option<(i32, i32)>, (i32, i32)),
+    /// 把最近一次诊断报告复制到系统剪贴板
+    DiagCopy,
 
     BatDraft(bool, i32),
     BatPreset(i32, i32),
@@ -1250,6 +1280,23 @@ pub struct App {
     /// 选中节点的数值草稿（温度 / 转速），供参数栏输入框编辑
     pub fc_t_draft: String,
     pub fc_s_draft: String,
+    /// 曲线编辑撤销/重做栈（快照 = (CPU 曲线, GPU 曲线)），上限 40 步；切换/重载方案时清空
+    pub fc_undo: Vec<(Vec<CurvePt>, Vec<CurvePt>)>,
+    pub fc_redo: Vec<(Vec<CurvePt>, Vec<CurvePt>)>,
+    /// 连续拖拽归并：同一节点 800ms 内的连续移动只压一次撤销点（含目标曲线，避免跨曲线同下标误归并）
+    fc_move_mark: Option<(Instant, CurveWhich, usize)>,
+    /// 节点复制缓冲（Ctrl+C / Ctrl+V 或参数栏按钮）
+    pub fc_clip: Option<CurvePt>,
+    /// 界面缩放倍率（读 App.UiScale，main 的 .scale_factor 使用）
+    pub ui_scale: f32,
+    /// GPU 超频应用成功后的验证：(验证时刻, 实际下发的 (核心偏移, 显存偏移))；45 秒后核对驱动是否仍保持
+    gpu_verify: Option<(Instant, (i32, i32))>,
+    /// GPU 超频最近一次验证结论：Some(true)=通过 Some(false)=失败 None=未验证
+    pub gpu_verified: Option<bool>,
+    /// 本帧是否在等待「应用偏移」Act 的结果：Some((核心, 显存)) = 等待中的实际下发值
+    gpu_apply_pending: Option<(i32, i32)>,
+    /// 验证失败自动回滚时，由 Done 显示的失败原因（替代「已重置」提示）
+    gpu_rollback_reason: Option<String>,
 
     pub modal: Option<Modal>,
     /// 弹窗入场进度 0→1（约 160ms，视图做整体淡入 + 轻微上滑）
@@ -1299,6 +1346,7 @@ pub struct App {
     pub update_progress: Value,
     pub installing: bool,
     pub diag: Value,
+    pub ec_scan: Value,
     pub sys_overview: Value,
     pub loaded_pages: Vec<Page>,
 
@@ -1416,6 +1464,15 @@ impl App {
             fc_sel: None,
             fc_t_draft: String::new(),
             fc_s_draft: String::new(),
+            fc_undo: Vec::new(),
+            fc_redo: Vec::new(),
+            fc_move_mark: None,
+            fc_clip: None,
+            ui_scale: 1.0,
+            gpu_verify: None,
+            gpu_verified: None,
+            gpu_apply_pending: None,
+            gpu_rollback_reason: None,
             modal: None,
             modal_t: 0.0,
             input: String::new(),
@@ -1461,6 +1518,7 @@ impl App {
             update_progress: Value::Null,
             installing: false,
             diag: Value::Null,
+            ec_scan: Value::Null,
             sys_overview: Value::Null,
             loaded_pages: Vec::new(),
             trend: Trend::default(),
@@ -1575,6 +1633,10 @@ impl App {
     }
 
     fn load_fc_draft(&mut self) {
+        // 重新装载曲线（切换方案 / 配置重载 / 回灌）时清空撤销栈，避免跨方案撤销
+        self.fc_undo.clear();
+        self.fc_redo.clear();
+        self.fc_move_mark = None;
         let profiles = J::arr(&self.cfg, "Fan.Profiles");
         if profiles.is_empty() {
             self.fc_profile = String::new();
@@ -1640,6 +1702,61 @@ impl App {
         self.fc_sel = None;
         self.fc_t_draft.clear();
         self.fc_s_draft.clear();
+    }
+
+    /// 读取 App.UiScale 并夹到 0.85..=1.5，缺失/非法回退 1.0
+    fn sync_ui_scale(&mut self) {
+        let s = J::f(&self.cfg, "App.UiScale");
+        self.ui_scale = if (0.85..=1.5).contains(&s) {
+            ((s * 100.0).round() / 100.0) as f32
+        } else {
+            1.0
+        };
+    }
+
+    fn fc_snap(&self) -> (Vec<CurvePt>, Vec<CurvePt>) {
+        (self.fc_cpu.clone(), self.fc_gpu.clone())
+    }
+
+    /// 把操作前的快照压入撤销栈（清空重做栈）；上限 40 步
+    fn fc_push_snap(&mut self, before: (Vec<CurvePt>, Vec<CurvePt>)) {
+        self.fc_undo.push(before);
+        if self.fc_undo.len() > 40 {
+            self.fc_undo.remove(0);
+        }
+        self.fc_redo.clear();
+        self.fc_move_mark = None;
+    }
+
+    fn fc_push_undo(&mut self) {
+        let s = self.fc_snap();
+        self.fc_push_snap(s);
+    }
+
+    /// 撤销 / 重做弹栈并还原；当前状态压入另一侧栈
+    fn fc_restore(&mut self, snap: (Vec<CurvePt>, Vec<CurvePt>), to_redo: bool) {
+        let cur = self.fc_snap();
+        if to_redo {
+            self.fc_redo.push(cur);
+            if self.fc_redo.len() > 40 {
+                self.fc_redo.remove(0);
+            }
+        } else {
+            self.fc_undo.push(cur);
+            if self.fc_undo.len() > 40 {
+                self.fc_undo.remove(0);
+            }
+        }
+        self.fc_cpu = snap.0;
+        self.fc_gpu = snap.1;
+        self.fc_dirty = true;
+        self.fc_clear_sel();
+        self.fc_move_mark = None;
+    }
+
+    /// 当前编辑目标曲线（合并模式下恒为 CPU）
+    fn fc_editing_cpu(&self) -> bool {
+        J::b(&self.cfg, "Fan.FanCurveMerge") || self.fc_which == CurveWhich::Cpu
     }
 
     /// 写入选中节点参数：钳制到 30..110°C、0..6800 RPM，并与相邻节点保持至少 1°C 间隔
@@ -2240,6 +2357,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                     }
                     app.theme_mode = J::s(&app.cfg, "App.Theme");
                     app.dark = app.pal_dark();
+                    app.sync_ui_scale();
                     app.load_cpu_draft();
                     app.load_fc_draft();
                     app.fan_rpm = J::iv(&app.cfg, "Fan.ManualFanSpeed");
@@ -2361,6 +2479,19 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                 }
                 return Task::none();
             }
+            // GPU 超频验证：到达验证时刻后回读驱动生效偏移，由 GpuVerifyResult 决定通过或自动回滚
+            if let Some((due, applied)) = app.gpu_verify {
+                if Instant::now() >= due {
+                    app.gpu_verify = None;
+                    let state = app.rpc.clone();
+                    return spawn(async move {
+                        let res = rpc::call_no_params(&state, "NvidiaGpu.GetGpuCurveStatus")
+                            .ok()
+                            .map(|d| (J::iv(&d, "CoreOffsetMhz"), J::iv(&d, "MemoryOffsetMhz")));
+                        Msg::GpuVerifyResult(res, applied)
+                    });
+                }
+            }
             let save = if app.cfg_dirty && app.cfg_loaded {
                 app.cfg_dirty = false;
                 Some(app.cfg.clone())
@@ -2425,6 +2556,15 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                         }
                         app.toast(toast_msg, false);
                     }
+                    "ecscan" => {
+                        let mut it = payload.splitn(2, '\u{1}');
+                        let toast_msg = it.next().unwrap_or("").to_string();
+                        let data = it.next().unwrap_or("");
+                        if let Ok(v) = serde_json::from_str::<Value>(data) {
+                            app.ec_scan = v;
+                        }
+                        app.toast(toast_msg, false);
+                    }
                     "update" => {
                         let mut it = payload.splitn(2, '\u{1}');
                         let toast_msg = it.next().unwrap_or("").to_string();
@@ -2481,7 +2621,22 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             }
             let need_backups = ok
                 && (msg.contains("已备份") || msg.contains("已恢复备份") || msg.contains("已导入配置") || msg.contains("已删除"));
-            app.toast(msg, !ok);
+            // 高级超频应用成功 → 启动 45 秒后校验（以实际下发值为准）；失败则取消
+            if let Some(applied) = app.gpu_apply_pending.take() {
+                if ok && msg.contains("高级超频已应用") {
+                    app.gpu_verify = Some((Instant::now() + std::time::Duration::from_secs(45), applied));
+                }
+            }
+            let mut err_flag = !ok;
+            let rollback_reason = app.gpu_rollback_reason.take();
+            let msg = match (msg, rollback_reason) {
+                (m, Some(r)) if m == "高级超频已重置为默认" => {
+                    err_flag = true;
+                    r
+                }
+                (m, _) => m,
+            };
+            app.toast(msg, err_flag);
             if need_backups {
                 let state = app.rpc.clone();
                 let page = app.page;
@@ -2507,6 +2662,20 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
         Msg::Key(ev) => {
             if let iced::keyboard::Event::KeyPressed { key, modifiers, .. } = ev {
                 if modifiers.control() {
+                    // 风扇曲线页：Ctrl+Z 撤销 / Ctrl+Y 或 Ctrl+Shift+Z 重做 / Ctrl+C 复制节点 / Ctrl+V 粘贴
+                    if app.modal.is_none() && app.page == Page::FanCurve {
+                        if let iced::keyboard::Key::Character(c) = &key {
+                            match c.to_ascii_lowercase().as_str() {
+                                "z" => {
+                                    return update(app, if modifiers.shift() { Msg::FcRedo } else { Msg::FcUndo });
+                                }
+                                "y" => return update(app, Msg::FcRedo),
+                                "c" => return update(app, Msg::FcCopy),
+                                "v" => return update(app, Msg::FcPaste),
+                                _ => {}
+                            }
+                        }
+                    }
                     if app.modal.is_none() {
                         let target = match key {
                             iced::keyboard::Key::Character(c) => match c.as_str() {
@@ -2646,6 +2815,20 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                 app.toast("配置尚未加载完成，暂时无法修改设置", true);
                 return Task::none();
             }
+            // 场景钩子命令：单行、限长 500 字符，防止超长/换行破坏 cmd 与配置
+            let val = if path.ends_with("OnActivateCommand") {
+                match val {
+                    Value::String(s) => Value::String(
+                        s.chars()
+                            .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
+                            .take(500)
+                            .collect(),
+                    ),
+                    other => other,
+                }
+            } else {
+                val
+            };
             let mut cfg = app.cfg.clone();
             J::set(&mut cfg, &path, val);
             app.cfg = cfg;
@@ -2653,6 +2836,9 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             if path == "App.Theme" {
                 app.theme_mode = J::s(&app.cfg, "App.Theme");
                 app.dark = app.pal_dark();
+            }
+            if path == "App.UiScale" {
+                app.sync_ui_scale();
             }
         }
         Msg::SmuBoot(key, on) => {
@@ -2943,6 +3129,72 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                 app.gpu_adv.mem_off = v.clamp(mmin, mmax);
             }
         }
+        Msg::GpuPreset(core, mem) => {
+            let cmin = J::iv(&app.curve_status, "CoreOffsetMinMhz");
+            let cmax = J::iv(&app.curve_status, "CoreOffsetMaxMhz");
+            let (cmin, cmax) = if cmax > cmin { (cmin, cmax) } else { (-250, 250) };
+            let mmin = J::iv(&app.curve_status, "MemoryOffsetMinMhz");
+            let mmax = J::iv(&app.curve_status, "MemoryOffsetMaxMhz");
+            let (mmin, mmax) = if mmax > mmin { (mmin, mmax) } else { (0, 1500) };
+            app.gpu_adv.core_off = core.clamp(cmin, cmax);
+            app.gpu_adv.mem_off = mem.clamp(mmin, mmax);
+        }
+        Msg::GpuVerifyResult(res, want) => {
+            if res == Some(want) {
+                app.gpu_verified = Some(true);
+            } else {
+                // 验证失败：自动回滚到默认偏移，并保留失败原因覆盖 Done 的提示
+                // （对比的是当时实际下发的 want，而不是可能已被用户继续拖动/点预设改过的草稿）
+                app.gpu_verified = Some(false);
+                app.gpu_rollback_reason = Some(match res {
+                    Some((c, m)) => format!(
+                        "GPU 超频验证失败：驱动实际偏移 {c}/{m} MHz，与应用的 {}/{} MHz 不一致，已自动回滚",
+                        want.0, want.1
+                    ),
+                    None => format!(
+                        "GPU 超频验证失败：无法读取驱动偏移状态，已自动回滚默认（原应用 {}/{} MHz）",
+                        want.0, want.1
+                    ),
+                });
+                return update(app, Msg::ResetGpuAdv);
+            }
+        }
+        Msg::DiagCopy => {
+            let mut txt = String::new();
+            if let Some(rt) = app.diag.get("ReportText").and_then(Value::as_str) {
+                if !rt.trim().is_empty() {
+                    txt = rt.to_string();
+                }
+            }
+            if txt.is_empty() {
+                // 回退：用检查项拼一份精简报告
+                if let Some(checks) = app.diag.get("Checks").and_then(Value::as_array) {
+                    let mut out = format!("JiaoLong Control v{} 诊断报告\n", app.version);
+                    for c in checks {
+                        let ok = c.get("Ok").and_then(Value::as_bool).unwrap_or(true);
+                        out.push_str(&format!(
+                            "[{}] {}: {}\n",
+                            if ok { "OK" } else { "!!" },
+                            J::s(c, "Name"),
+                            J::s(c, "Detail")
+                        ));
+                    }
+                    let rp = J::s(&app.diag, "ReportPath");
+                    if !rp.is_empty() {
+                        out.push_str(&format!("报告文件: {rp}\n"));
+                    }
+                    txt = out;
+                }
+            }
+            if txt.trim().is_empty() {
+                app.toast("请先点「运行诊断」生成报告，再复制", true);
+                return Task::none();
+            }
+            match crate::host::set_clipboard_text(&txt) {
+                Ok(()) => app.toast(format!("诊断报告已复制到剪贴板（{} 字）", txt.chars().count()), false),
+                Err(e) => app.toast(format!("复制到剪贴板失败: {e}"), true),
+            }
+        }
         Msg::GpuTab(b) => {
             app.gpu_tab_adv = b;
             if b {
@@ -3004,12 +3256,23 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             J::set(&mut cfg, "Gpu.MemoryClockOffsetMhz", json!(a.mem_off));
             app.cfg = cfg.clone();
             app.cfg_dirty = false;
+            // 应用结果回来后启动 45 秒验证（核对驱动是否仍保持该偏移）
+            app.gpu_apply_pending = Some((a.core_off, a.mem_off));
+            app.gpu_verify = None;
+            app.gpu_verified = None;
+            app.gpu_rollback_reason = None;
             let state = app.rpc.clone();
             let t = act_task(state.clone(), Act::GpuApplyAdv { cfg, core_off: a.core_off, mem_off: a.mem_off });
             return Task::batch([t, fetch_curves_task(state)]);
         }
         Msg::ResetGpuAdv => {
             app.gpu_adv = GpuAdvDraft::default();
+            app.gpu_apply_pending = None;
+            app.gpu_verify = None;
+            // 用户手动重置时清掉旧验证徽标；验证失败触发的回滚保留「验证失败」徽标
+            if app.gpu_rollback_reason.is_none() {
+                app.gpu_verified = None;
+            }
             let mut cfg = app.cfg.clone();
             J::set(&mut cfg, "Gpu.CoreClockOffsetMhz", json!(0));
             J::set(&mut cfg, "Gpu.MemoryClockOffsetMhz", json!(0));
@@ -3060,7 +3323,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
         }
         Msg::FcMove { which, idx, temp, speed } => {
             // 以曲线编辑器构建时捕获的目标曲线为准，拖拽中切换 CPU/GPU 或合并开关也不会写错到另一条曲线
-            let list = if which == CurveWhich::Cpu { &mut app.fc_cpu } else { &mut app.fc_gpu };
+            let list = if which == CurveWhich::Cpu { &app.fc_cpu } else { &app.fc_gpu };
             let n = list.len();
             if idx < n {
                 let lo = if idx == 0 { 30 } else { list[idx - 1].temp + 1 };
@@ -3069,6 +3332,19 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                 let t = temp.clamp(lo.min(hi), hi);
                 let s = speed.clamp(0, 6800);
                 if list[idx].temp != t || list[idx].speed != s {
+                    // 同一次连续拖动只压一次撤销点（800ms 内同一节点视为同一次拖动）
+                    let now = Instant::now();
+                    let fresh_drag = match app.fc_move_mark {
+                        Some((at, w, i)) => {
+                            w != which || i != idx || now.saturating_duration_since(at).as_millis() > 800
+                        }
+                        None => true,
+                    };
+                    if fresh_drag {
+                        app.fc_push_undo();
+                    }
+                    app.fc_move_mark = Some((now, which, idx));
+                    let list = if which == CurveWhich::Cpu { &mut app.fc_cpu } else { &mut app.fc_gpu };
                     list[idx].temp = t;
                     list[idx].speed = s;
                     app.fc_dirty = true;
@@ -3082,53 +3358,70 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::FcInsert { which, temp, speed } => {
-            let list = if which == CurveWhich::Cpu { &mut app.fc_cpu } else { &mut app.fc_gpu };
             let t = temp.clamp(30, 110);
             let s = speed.clamp(0, 6800);
-            if list.len() >= 40 {
+            let len = if which == CurveWhich::Cpu { app.fc_cpu.len() } else { app.fc_gpu.len() };
+            let dup = {
+                let list = if which == CurveWhich::Cpu { &app.fc_cpu } else { &app.fc_gpu };
+                list.iter().any(|p| p.temp == t)
+            };
+            if len >= 40 {
                 app.toast("曲线点已达上限（40 个）", true);
-            } else if list.iter().any(|p| p.temp == t) {
+            } else if dup {
                 app.toast(format!("{t}°C 处已存在节点"), true);
             } else {
-                list.push(CurvePt { temp: t, speed: s });
-                list.sort_by_key(|p| p.temp);
+                let before = app.fc_snap();
+                {
+                    let list = if which == CurveWhich::Cpu { &mut app.fc_cpu } else { &mut app.fc_gpu };
+                    list.push(CurvePt { temp: t, speed: s });
+                    list.sort_by_key(|p| p.temp);
+                }
+                app.fc_push_snap(before);
                 app.fc_dirty = true;
                 app.fc_clear_sel();
             }
         }
         Msg::FcAdd => {
-            let cpu_active = J::b(&app.cfg, "Fan.FanCurveMerge") || app.fc_which == CurveWhich::Cpu;
-            let list = if cpu_active { &mut app.fc_cpu } else { &mut app.fc_gpu };
-            if list.len() >= 40 {
+            let cpu_active = app.fc_editing_cpu();
+            let len = if cpu_active { app.fc_cpu.len() } else { app.fc_gpu.len() };
+            if len >= 40 {
                 app.toast("曲线点已达上限（40 个）", true);
             } else {
-                list.sort_by_key(|p| p.temp);
                 // 在最大温度间隙中插入中点（含两端边界 30 / 110）
-                let mut best: Option<(i32, i32, i32)> = None; // (gap, temp, speed)
-                let mut prev_t = 30_i32;
-                let mut prev_s = list.first().map(|p| p.speed).unwrap_or(1500);
-                for p in list.iter() {
-                    let t = p.temp.clamp(30, 110);
-                    let gap = t - prev_t;
-                    if gap >= 2 {
-                        let nt = prev_t + gap / 2;
-                        let ns = (prev_s + p.speed) / 2;
+                let best: Option<(i32, i32)> = {
+                    let list = if cpu_active { &app.fc_cpu } else { &app.fc_gpu };
+                    let mut best: Option<(i32, i32, i32)> = None; // (gap, temp, speed)
+                    let mut prev_t = 30_i32;
+                    let mut prev_s = list.first().map(|p| p.speed).unwrap_or(1500);
+                    for p in list.iter() {
+                        let t = p.temp.clamp(30, 110);
+                        let gap = t - prev_t;
+                        if gap >= 2 {
+                            let nt = prev_t + gap / 2;
+                            let ns = (prev_s + p.speed) / 2;
+                            if best.map(|b| gap > b.0).unwrap_or(true) {
+                                best = Some((gap, nt, ns));
+                            }
+                        }
+                        prev_t = t;
+                        prev_s = p.speed;
+                    }
+                    if 110 - prev_t >= 2 {
+                        let gap = 110 - prev_t;
                         if best.map(|b| gap > b.0).unwrap_or(true) {
-                            best = Some((gap, nt, ns));
+                            best = Some((gap, prev_t + gap / 2, prev_s));
                         }
                     }
-                    prev_t = t;
-                    prev_s = p.speed;
-                }
-                if 110 - prev_t >= 2 {
-                    let gap = 110 - prev_t;
-                    if best.map(|b| gap > b.0).unwrap_or(true) {
-                        best = Some((gap, prev_t + gap / 2, prev_s));
+                    best.map(|(_, nt, ns)| (nt, ns.clamp(0, 6800)))
+                };
+                if let Some((nt, ns)) = best {
+                    let before = app.fc_snap();
+                    {
+                        let list = if cpu_active { &mut app.fc_cpu } else { &mut app.fc_gpu };
+                        list.push(CurvePt { temp: nt, speed: ns });
+                        list.sort_by_key(|p| p.temp);
                     }
-                }
-                if let Some((_, nt, ns)) = best {
-                    list.push(CurvePt { temp: nt, speed: ns.clamp(0, 6800) });
-                    list.sort_by_key(|p| p.temp);
+                    app.fc_push_snap(before);
                     app.fc_dirty = true;
                     app.fc_clear_sel();
                 } else {
@@ -3137,10 +3430,15 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::FcDel(idx) => {
-            let cpu_active = J::b(&app.cfg, "Fan.FanCurveMerge") || app.fc_which == CurveWhich::Cpu;
-            let list = if cpu_active { &mut app.fc_cpu } else { &mut app.fc_gpu };
-            if list.len() > 2 && idx < list.len() {
-                list.remove(idx);
+            let cpu_active = app.fc_editing_cpu();
+            let len = if cpu_active { app.fc_cpu.len() } else { app.fc_gpu.len() };
+            if len > 2 && idx < len {
+                let before = app.fc_snap();
+                {
+                    let list = if cpu_active { &mut app.fc_cpu } else { &mut app.fc_gpu };
+                    list.remove(idx);
+                }
+                app.fc_push_snap(before);
                 app.fc_dirty = true;
                 app.fc_clear_sel();
             } else {
@@ -3176,8 +3474,10 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             return act_task(state, Act::SaveCfg(cfg));
         }
         Msg::FcReset => {
+            let before = app.fc_snap();
             app.fc_cpu = DEFAULT_CPU_CURVE.iter().map(|&(t, s)| CurvePt { temp: t, speed: s }).collect();
             app.fc_gpu = DEFAULT_GPU_CURVE.iter().map(|&(t, s)| CurvePt { temp: t, speed: s }).collect();
+            app.fc_push_snap(before);
             app.fc_dirty = true;
             app.fc_clear_sel();
         }
@@ -3202,7 +3502,11 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             };
             let t = app.fc_t_draft.trim().parse::<i32>().unwrap_or(cur.temp);
             let s = app.fc_s_draft.trim().parse::<i32>().unwrap_or(cur.speed);
+            let before = app.fc_snap();
             if let Some(p) = app.fc_set_point(idx, t, s) {
+                if p.temp != cur.temp || p.speed != cur.speed {
+                    app.fc_push_snap(before);
+                }
                 app.fc_refresh_drafts();
                 if p.temp != t || p.speed != s {
                     app.toast(format!("已按范围/相邻节点限制调整为 {}°C · {} RPM", p.temp, p.speed), false);
@@ -3216,9 +3520,70 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                 app.toast("请先点击曲线上的节点选中", true);
                 return Task::none();
             };
-            if app.fc_set_point(idx, cur.temp + dt, cur.speed + ds).is_some() {
+            let before = app.fc_snap();
+            if let Some(p) = app.fc_set_point(idx, cur.temp + dt, cur.speed + ds) {
+                if p.temp != cur.temp || p.speed != cur.speed {
+                    app.fc_push_snap(before);
+                }
                 app.fc_refresh_drafts();
             }
+        }
+        Msg::FcUndo => {
+            if let Some(s) = app.fc_undo.pop() {
+                app.fc_restore(s, true);
+            }
+        }
+        Msg::FcRedo => {
+            if let Some(s) = app.fc_redo.pop() {
+                app.fc_restore(s, false);
+            }
+        }
+        Msg::FcCopy => {
+            if let Some((_, p)) = app.fc_sel_point() {
+                app.fc_clip = Some(p);
+                app.toast(format!("已复制节点 {}°C · {} RPM", p.temp, p.speed), false);
+            } else {
+                app.toast("先点击曲线上的节点选中，再复制", true);
+            }
+        }
+        Msg::FcPaste => {
+            let Some(p) = app.fc_clip else {
+                app.toast("还没有复制过节点（选中节点后 Ctrl+C 或点「复制」）", true);
+                return Task::none();
+            };
+            let cpu_active = app.fc_editing_cpu();
+            let list_ref = if cpu_active { &app.fc_cpu } else { &app.fc_gpu };
+            if list_ref.len() >= 40 {
+                app.toast("曲线点已达上限（40 个）", true);
+                return Task::none();
+            }
+            // 原温度被占用时向两侧找最近空位（30..=110）
+            let mut target: Option<i32> = None;
+            'find: for d in 0..=40 {
+                for cand in [p.temp.saturating_add(d), p.temp.saturating_sub(d)] {
+                    if (30..=110).contains(&cand) && !list_ref.iter().any(|x| x.temp == cand) {
+                        target = Some(cand);
+                        break 'find;
+                    }
+                }
+            }
+            let Some(t) = target else {
+                app.toast("附近没有可粘贴的位置", true);
+                return Task::none();
+            };
+            let s = p.speed.clamp(0, 6800);
+            let before = app.fc_snap();
+            {
+                let list = if cpu_active { &mut app.fc_cpu } else { &mut app.fc_gpu };
+                list.push(CurvePt { temp: t, speed: s });
+                list.sort_by_key(|x| x.temp);
+            }
+            app.fc_push_snap(before);
+            app.fc_dirty = true;
+            let list = if cpu_active { &app.fc_cpu } else { &app.fc_gpu };
+            app.fc_sel = list.iter().position(|x| x.temp == t && x.speed == s);
+            app.fc_refresh_drafts();
+            app.toast(format!("已粘贴节点 {}°C · {} RPM", t, s), false);
         }
         Msg::BatDraft(high, v) => {
             if high {
@@ -3481,6 +3846,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             app.cfg = v;
             app.cfg_loaded = true;
             app.cfg_dirty = false;
+            app.sync_ui_scale();
             app.load_cpu_draft();
             app.load_fc_draft();
             app.init_gpu_drafts();

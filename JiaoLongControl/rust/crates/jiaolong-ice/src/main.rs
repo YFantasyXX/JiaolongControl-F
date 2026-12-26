@@ -94,6 +94,8 @@ fn main() -> iced::Result {
     )
     .title(|_: &app::App| APP_TITLE.to_string())
     .theme(|a: &app::App| if a.dark { Theme::Dark } else { Theme::Light })
+    // 界面缩放：倍率随 App.UiScale 实时变化，iced 按比例缩放全部文字/控件尺寸
+    .scale_factor(|a: &app::App| a.ui_scale)
     .subscription(subscription)
     .window(window::Settings {
         size: Size::new(init_w, init_h),

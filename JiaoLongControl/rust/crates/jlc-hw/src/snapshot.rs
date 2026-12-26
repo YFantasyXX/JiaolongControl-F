@@ -59,6 +59,13 @@ pub struct CpuSnapshot {
     pub ec_tsr7: i32,
     pub ec_tsr8: i32,
     pub ec_tsr9: i32,
+    /// EC 低段温度 0x8418..0x841B（布局在 TSR6..9 之前，按 TSR1..9 连续推断为 TSR2..TSR5）；无效为 -1
+    pub ec_tsr2: i32,
+    pub ec_tsr3: i32,
+    pub ec_tsr4: i32,
+    pub ec_tsr5: i32,
+    /// EC 原生 CPU 温度计（MethodName.CPUThermometer=22）：TSR6 不可用时的 EC 后备温度源；无效为 -1
+    pub ec_cpu_thermometer: i32,
     pub vrm_vdd_temp: f64,
     pub vrm_soc_temp: f64,
     pub vrm_misc_temp: f64,
@@ -284,6 +291,8 @@ fn hw_group(
 fn build_hardware_sensors(
     cpu_name: &str,
     ec_temps: (i32, i32, i32, i32),
+    ec_aux_temps: (i32, i32, i32, i32),
+    ec_thermometer: i32,
     vrm: &smu::VrmTelemetry,
     package_power: f64,
     gpu: &GpuSnapshot,
@@ -341,6 +350,10 @@ fn build_hardware_sensors(
     // EC 热敏电阻（原版 LHM 对应 EmbeddedController 分类）
     let mut ec_readings: Vec<(&str, &str, f64)> = Vec::new();
     for (label, t) in [
+        ("EC TSR2", ec_aux_temps.0),
+        ("EC TSR3", ec_aux_temps.1),
+        ("EC TSR4", ec_aux_temps.2),
+        ("EC TSR5", ec_aux_temps.3),
         ("EC TSR6", ec6),
         ("EC TSR7", ec7),
         ("EC TSR8", ec8),
@@ -349,6 +362,9 @@ fn build_hardware_sensors(
         if temp_valid(t as f64) {
             ec_readings.push(("Temperature", label, t as f64));
         }
+    }
+    if temp_valid(ec_thermometer as f64) {
+        ec_readings.push(("Temperature", "EC CPUThermometer", ec_thermometer as f64));
     }
     if let Some(g) = hw_group("EmbeddedController", "EC (Embedded Controller)", ec_readings) {
         groups.push(g);
@@ -431,8 +447,26 @@ pub fn build(cfg: &config::Config) -> Snapshot {
         Ok(e) => e.tsr_temps(),
         Err(_) => (-1, -1, -1, -1),
     };
+    // EC 低段 TSR（0x8418..0x841B，推断 TSR2..TSR5）：v86 扫描实测有效（45/32/31/31），纯只读
+    let (ec2, ec3, ec4, ec5) = match ec::global() {
+        Ok(e) => e.tsr_aux_temps(),
+        Err(_) => (-1, -1, -1, -1),
+    };
+    // EC 优先：CPU 封装温度先用 TSR6（EC 热电偶）；仅当 TSR6 无效时才探测 CPUThermometer(22)
+    // （每次探测是一次 WMI 调用，TSR6 正常时不必要地每秒打一次）
+    let ec_thermometer = if (1..150).contains(&ec6) {
+        -1
+    } else {
+        firmware::get_cpu_thermometer()
+            .ok()
+            .map(|v| v as i32)
+            .filter(|&v| (1..150).contains(&v))
+            .unwrap_or(-1)
+    };
     let (temperature, temperature_source) = if (1..150).contains(&ec6) {
         (ec6, "EC".to_string())
+    } else if ec_thermometer > 0 {
+        (ec_thermometer, "EC (CPUThermometer)".to_string())
     } else {
         (-1, String::new())
     };
@@ -514,6 +548,8 @@ pub fn build(cfg: &config::Config) -> Snapshot {
     let hardware_sensors = build_hardware_sensors(
         &cpu_name,
         (ec6, ec7, ec8, ec9),
+        (ec2, ec3, ec4, ec5),
+        ec_thermometer,
         &vrm,
         package_power,
         &gpu,
@@ -535,9 +571,9 @@ pub fn build(cfg: &config::Config) -> Snapshot {
             temperature,
             package_power,
             temperature_source,
-            // 只读路径无法从 SMU 邮箱读真实 Tctl/Tdie（不写 SMU/MSR），以唯一可靠的封装级温度
-            // EC TSR6 代理；与 TemperatureSource = "EC" 语义一致，无效时为 0（界面显示 —）。
-            tctl_tdie: if (1..150).contains(&ec6) { ec6 as f64 } else { 0.0 },
+            // 只读路径无法从 SMU 邮箱读真实 Tctl/Tdie（不写 SMU/MSR），以唯一的封装级温度代理
+            // （EC TSR6，TSR6 无效时 EC CPUThermometer）；与 TemperatureSource 语义一致，无效时为 0（界面显示 —）。
+            tctl_tdie: if (1..150).contains(&temperature) { temperature as f64 } else { 0.0 },
             // CCD1/CCD2 温度：SMN 只读寄存器（只读接口拿不到时为 0 → 前端显示 —）
             ccd1_temp: cpu_thermal.ccd[0],
             ccd2_temp: cpu_thermal.ccd[1],
@@ -558,6 +594,11 @@ pub fn build(cfg: &config::Config) -> Snapshot {
             ec_tsr7: ec7,
             ec_tsr8: ec8,
             ec_tsr9: ec9,
+            ec_tsr2: ec2,
+            ec_tsr3: ec3,
+            ec_tsr4: ec4,
+            ec_tsr5: ec5,
+            ec_cpu_thermometer: ec_thermometer,
             vrm_vdd_temp: vrm.vdd_temp,
             vrm_soc_temp: vrm.soc_temp,
             vrm_misc_temp: vrm.misc_temp,

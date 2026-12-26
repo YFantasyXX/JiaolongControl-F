@@ -20,6 +20,8 @@ App:
   BootGpuUseAdvancedOffsets: false
   # 界面主题: light / dark / system (默认跟随系统)
   Theme: system
+  # 界面缩放倍率 (1.0 = 100%, 范围 0.85 ~ 1.5; 设置页可选 100/110/125/150%)
+  UiScale: 1.0
   # 主窗口记忆宽度 (DIP), 0 = 未记忆, 默认按 XAML 尺寸启动, 关闭时写入当前窗口大小
   WindowWidth: 0
   # 主窗口记忆高度 (DIP), 0 = 未记忆, 默认按 XAML 尺寸启动, 关闭时写入当前窗口大小
@@ -427,6 +429,8 @@ Scenes:
     MemoryClockMax: 0
     # 风扇方案名 (空=不切换)
     FanProfile: ''
+    # 场景激活后执行的外部命令 (经 console 无窗口后台执行; 空=不执行)
+    OnActivateCommand: ''
   - # 场景名称
     Name: 均衡
     # 应用的 CPU 档位 Id (Cpu.Profiles 中不存在时保持当前)
@@ -437,6 +441,8 @@ Scenes:
     MemoryClockMax: 0
     # 风扇方案名 (空=不切换)
     FanProfile: ''
+    # 场景激活后执行的外部命令 (经 console 无窗口后台执行; 空=不执行)
+    OnActivateCommand: ''
   - # 场景名称
     Name: 省电
     # 应用的 CPU 档位 Id (Cpu.Profiles 中不存在时保持当前)
@@ -447,6 +453,8 @@ Scenes:
     MemoryClockMax: 0
     # 风扇方案名 (空=不切换)
     FanProfile: ''
+    # 场景激活后执行的外部命令 (经 console 无窗口后台执行; 空=不执行)
+    OnActivateCommand: ''
 PowerLink:
   # 启用电源状态联动 (默认关闭)
   Enabled: false
@@ -545,6 +553,8 @@ Osd:
   ShowPerformanceMode: true
   # 模式切换 OSD 附带 CPU/GPU 温度与风扇转速
   ShowPerfTelemetry: true
+  # 模式切换 OSD 附带 EC 低段温度 TSR2..TSR5 (0x8418..0x841B)
+  ShowEcTemps: true
   # 显示项目: 功能键(Fn)锁定 (轮询EC检测)
   ShowFnLock: true
   # 显示项目: 触摸板锁定 (轮询EC检测)

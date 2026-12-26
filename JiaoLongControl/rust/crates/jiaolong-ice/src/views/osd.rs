@@ -40,6 +40,7 @@ fn switches_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
         ("Osd.ShowKeyboardBacklight", "键盘背光档位", "调整键盘背光时显示当前档位"),
         ("Osd.ShowPerformanceMode", "性能模式切换", "切换性能模式时显示当前模式名称"),
         ("Osd.ShowPerfTelemetry", "性能模式附带遥测", "模式 OSD 附带 CPU/GPU 温度与双风扇转速"),
+        ("Osd.ShowEcTemps", "遥测附带 EC 温度", "性能模式 OSD 的遥测行追加 EC 低段温度通道 TSR2–TSR5（0x8418–0x841B），仅在性能模式遥测里附带显示"),
         ("Osd.ShowFnLock", "功能键 (Fn) 锁定", "Fn 锁定状态变化提示"),
         ("Osd.ShowTouchpad", "触摸板锁定", "触摸板锁定状态变化提示"),
         ("Osd.ShowMedia", "媒体播放提示", "系统有程序开始播放或切歌时显示曲名与歌手"),

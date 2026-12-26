@@ -789,3 +789,76 @@ JiaoLongControl.exe（单文件，4.8 MB）
   - 页面切换 0.22s 淡入 + 上移；弹窗 0.16s 遮罩淡入 + 卡片上滑（新增 `Pal::with_alpha` 使强调色渐变/按钮高光同步淡入）；Toast 入场 0.18s 上滑淡入、退场 0.16s 上移淡出；加载页旋转彗星弧 + 呼吸脉冲。
 - **测试**：`cargo check -p jiaolong-ice` 通过（仅 jlc-hw/jiaolongd 既有 warning）；实机截图核对设置页 THRM 卡片、风扇曲线页节点参数栏（节点 #1 / 30°C / 1500 RPM）、侧边栏展开动画逐帧（宽度连续过渡、文字淡入淡出）。
 - **产物**：`dist/JiaoLongControl-v10.21.16.85_Setup.exe`（6.42MB）、`full/update.zip`（5.31MB）、`SHA256SUMS-v10.21.16.85.txt`；主程序 11,184,128 B（清单 `requireAdministrator`）。
+
+---
+
+## v10.21.16.86 更新（EC 优先取数 + EC 只读扫描 / 三个未接 EC 方法）
+
+- **EC 优先取数**：所有能从 EC 拿到的传感器一律以 EC 为第一来源，非 EC 仅作后备/补充。
+  - CPU 封装温度：`EC TSR6` → 新增后备 `EC CPUThermometer`（固件 EC 方法 22，`firmware::get_cpu_thermometer`，1s 缓存），`TemperatureSource` 分别记 `EC` / `EC (CPUThermometer)`；`TctlTdie` 代理与自动风扇控制（`autofan::control_tick`）同步采用该优先级。
+  - 风扇转速 / GPU 风扇 RPM / GPU 温度风扇读数：保持 EC 方法 `CPUGPUFanSpeed(13)` 优先（GPU 风扇 RPM 已 EC 优先于 NVML）。
+  - 电池阈值/充电状态：保持 EC mailbox `0x8150..0x8154` + `0x83C0/0x8370/0x83A0..0x83A2/0x847C/0x8460` 直读。
+  - 快照新增 `Cpu.EcCpuThermometer` 字段；传感器页 CPU 明细新增「EC 温度计 (方法 22)」，扩展传感器 EC 组追加 `EC CPUThermometer`。
+- **三个此前只定义未接入的 EC 方法**（`jlc-hw/src/firmware.rs`）：
+  - `CPUThermometer = 22` → `get_cpu_thermometer()`，已接入快照 + 自动风扇后备温度源。
+  - `MaxFanSpeed = 21` → `get_max_fan_speed_raw()`，固件返回布局未文档化，原样输出 OutData 十六进制供诊断。
+  - `RgbKeyboardStatus = 10` → `get_keyboard_status()`。
+- **EC 只读扫描（诊断）**：
+  - `ec::scan_temps_block()` 只读扫描 `0x8410..=0x841F`（固件版本 `0x8410..13` → 未文档化 `0x8414..0x841B` → TSR6..9 `0x841C..1F`），单地址失败不中断；`0x8414..0x841B` 中 1..150 的值标为「疑似温度（TSR 候选）」。
+  - 新 RPC `Maintenance.EcScan`：返回 Block（地址/值/角色/是否疑似温度）+ 方法探测（`CpuThermometer`、`Tsr6..9`、`MaxFanSpeedRaw`、`KeyboardStatus`、`SystemPerMode`、风扇 RPM），纯只读、不写任何寄存器。
+  - 系统设置页新增「EC 只读扫描」卡片：`扫描 EC（只读）` 按钮 → 地址表 + 方法探测结果。
+  - `jlcctl ec-scan` 同功能命令行入口。
+- **测试**：`cargo check` 全工作区通过（仅既有 jlc-hw/jiaolongd warning）；`cargo test -p jlc-hw --lib` 17 passed / 1 ignored；新增字段与 RPC 的实机读数需管理员运行（非管理员返回明确错误，不 panic）。
+- **产物**：`dist/JiaoLongControl-v10.21.16.86_{full,update}.zip`、`dist/JiaoLongControl-v10.21.16.86_Setup.exe`、`SHA256SUMS-v10.21.16.86.txt`。
+
+---
+
+## v10.21.16.87 更新（实机 EC 扫描结论落地：TSR2–TSR5 并入取数 + 诊断修正）
+
+依据 v86「EC 只读扫描」实机结果（固件 00.23.00.00；0x8417=0、0x8418..0x841B=45/32/31/31 四路有效温度；TSR6..9=53/39/35/0；CPUThermometer(22)=53 与 TSR6 完全一致；MaxFanSpeed(21) 负载全 0；RgbKeyboardStatus(10)=0；SystemPerMode(8)=1=性能模式）：
+
+- **低段 TSR 并入 EC 取数**：`0x8418..0x841B` 按 `0x8417=TSR1`、`0x841C=TSR6` 的连续布局判定为 **TSR2..TSR5**。
+  - `jlc-hw/src/ec.rs`：新增 `TSR_AUX_BASE=0x8418` 与 `tsr_aux_temps()`（只读、1.2s 缓存，失败返回 -1）。
+  - `jlc-hw/src/snapshot.rs`：`CpuSnapshot` 新增 `EcTsr2..EcTsr5`；EmbeddedController 扩展组补 `EC TSR2..TSR5`（原只有 TSR6..9 + CPUThermometer）。
+  - 前端：`Snap.ec_tsr_aux`，传感器页 CPU 明细新增「EC TSR2/3/4/5（低段）」行；`Maintenance.EcScan` 返回 `Tsr2..Tsr5`。
+- **诊断修正**：
+  - `get_max_fan_speed_raw()` 改为只返回 OutData 负载 `[4..]`（之前把 MI 协议头 `00 80 00 15` 当数据输出，误导成「有返回」；实测负载全 0 → MaxFanSpeed 单字节无入参时不返回数据，仅保留诊断）。
+  - `Maintenance.EcScan` 角色表细化：`0x8414–0x8416` 保留、`0x8417`=TSR1（本机未接）、`0x8418–0x841B`=TSR2..TSR5（实测有效温度）。
+  - 设置页 EC 扫描说明与探测行同步补 TSR2/3/4/5。
+- **结论**：CPUThermometer 与 TSR6 同值 → 方法 22 是 TSR6 的等效后备（保留作 kbc 读失败时的降级），不是独立第二测量点；RgbKeyboardStatus(10)=0 可能是「键盘背光关闭/无状态」，待与键盘页状态对照。
+- **测试**：`cargo check` 四 crate 通过（仅既有 warning）；`cargo test -p jlc-hw --lib` 17 passed / 1 ignored。
+- **产物**：`dist/JiaoLongControl-v10.21.16.87_{full,update}.zip`、`dist/JiaoLongControl-v10.21.16.87_Setup.exe`、`SHA256SUMS-v10.21.16.87.txt`。
+
+---
+
+## v10.21.16.88 更新（PL1 黑框修复 + 曲线撤销/复制 + 实时运行点 + 托盘读数 + 场景钩子 + GPU 校验收紧 + EC 宽扫 + 界面缩放 + 诊断复制 + UI 打磨）
+
+- **修复应用 CPU PL1 时闪命令行**：`jlc-hw/src/control.rs` 的 `run_powercfg` 补 `CREATE_NO_WINDOW`（此前每次调用 powercfg 都弹控制台窗口）。
+- **曲线编辑（#4）**：撤销/重做栈（上限 40 步，连续拖动 800ms 内归并一步）覆盖拖动 / 插入 / 添加 / 删除 / 参数栏应用 / 步进 / 恢复默认 / 粘贴；节点复制粘贴（Ctrl+C / Ctrl+V，同温度冲突自动找最近空位）；快捷键 Ctrl+Z 撤销、Ctrl+Y 或 Ctrl+Shift+Z 重做；参数栏上方按钮栏（撤销/重做/复制/粘贴，带禁用态）。
+- **TSR2..TSR5 用起来（#5）**：性能模式 OSD 遥测附加 EC TSR2–TSR5（`Osd.ShowEcTemps`，默认开，OSD 页可关）；托盘悬停提示显示 EC 四路温度；传感器页「EC TSR2/3/4/5（低段）」。
+- **C 曲线实时运行点**：画布叠加当前实际转速落点（发光环点 + 虚线 + 胶囊标签「运行点 53°C · 1173 RPM」，贴近边界自动翻转）/图例「运行点」。
+- **D 托盘悬停实时读数**：托盘 `sz_tip` 每 2 秒更新为 CPU/GPU 温度功耗、双风扇 RPM、EC TSR2–TSR5（2s 定时器 + NIM_MODIFY）。
+- **B 场景钩子命令**：`SceneProfile.OnActivateCommand`（≤500 字符、单行）场景激活后经系统命令行解释器隐藏窗口后台执行，失败不影响场景应用；首页场景管理加输入框。
+- **F GPU 调校预设与验证**：高级超频增加 5 档预设（省电/默认/轻度/均衡/激进）；应用后 45 秒回读驱动偏移做校验，不一致或读取失败自动回滚默认并提示；卡片显示验证状态徽标。
+- **E EC 只读宽扫**：只读白名单扩到 `0x8000..=0x85FF` + `0xC800..=0xC8FF`；`ec::scan_wide()` 返回非零项；`Maintenance.EcScan` 返回 `Wide`；设置页 EC 扫描卡片网格展示（前 160 项）+ `jlcctl ec-scan` 输出。
+- **界面缩放**：`App.UiScale`（0.85–1.5，默认 1.0），主线程 `.scale_factor()` 即时生效；常规设置页 100/110/125/150% 胶囊。
+- **诊断报告复制**：`host::set_clipboard_text`（Win32 剪贴板，重试打开）；设置页一键诊断卡片加「复制报告」按钮；`Maintenance.RunDiagnostics` 返回 `ReportText`。
+- **UI 打磨与渲染性能**：样式统一（按钮 hover/pressed、卡片层次、顶栏关闭按钮、toast/modal 细节）与每帧分配削减，详见代码。
+- **验证**：`cargo check` 全工作区通过；`cargo test -p jlc-hw --lib` 17 passed；主程序约 11.2MB（requireAdministrator）。
+- **产物**：`dist/JiaoLongControl-v10.21.16.88_{full,update}.zip`、`dist/JiaoLongControl-v10.21.16.88_Setup.exe`、`SHA256SUMS-v10.21.16.88.txt`。
+- **对抗性复查（独立审查 Agent）后收紧**：
+  - GPU 验证改为只对比「实际下发值」而非实时草稿（应用后 45 秒内继续拖动滑条/点预设不再误判回滚）；验证失败保留失败徽标，回滚原因只在对应重置 Done 时消费，避免残留。
+  - 托盘悬停提示：窗口可见或光标位于任务栏/托盘溢出区/提示气泡上时才请求快照，隐藏到托盘后恢复「零唤醒」。
+  - 场景钩子命令改用单参数 `/S /C "..."` 规避含引号命令被拆散；子进程由后台线程 wait 回收。
+  - `Act::SceneApply` 先保存配置再应用场景（刚编辑的钩子命令当次即生效）。
+  - 托盘 `SetTimer` 声明签名与 osdwin 统一；`scan_wide` 遇端口超时/0xFF 立刻中止；`CPUThermometer(22)` 仅在 TSR6 失效时才探测（不再每秒 WMI）；`fc_move_mark` 加曲线标识避免跨曲线误归并；`Osd.ShowEcTemps` 缺省值与界面开关一致（缺键=false，默认配置显式 true）。
+  - `cargo test -p jlc-hw --lib` 17 passed；release 重建 11,280,896 B（requireAdministrator / 10.21.16.88 校验通过）。
+
+---
+
+## v10.21.16.89 更新（安装向导跟随系统浅色/深色外观）
+
+- 问题：`tools/installer.iss` 写死 `WizardStyle=modern dark`，在浅色 Windows 上安装向导仍是黑底，与「跟随系统」预期不符。
+- 修复：改为 `WizardStyle=modern dynamic`（Inno Setup 6.6+：自动按 Windows 系统浅色/深色切换向导外观，主图标/小图/文字色随之适配）；向导图背景色拆分为 `WizardImageBackColor=$00F7F1EE`（浅色，匹配主程序浅色背景 #eef1f7）与 `WizardImageBackColorDynamicDark=$000F0806`（深色，原深蓝黑 #070a12）。左侧品牌竖幅（24 位 BMP）两种主题通用，右上角标（32 位带 alpha）随页眉底色自适应。
+- 仅安装向导外观变化，程序本体功能与 v10.21.16.88 一致（版本号同步升到 10.21.16.89）。
+- **产物**：`dist/JiaoLongControl-v10.21.16.89_{full,update}.zip`、`dist/JiaoLongControl-v10.21.16.89_Setup.exe`、`SHA256SUMS-v10.21.16.89.txt`。

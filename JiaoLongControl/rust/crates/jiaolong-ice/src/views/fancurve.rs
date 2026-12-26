@@ -1,6 +1,6 @@
 //! 风扇曲线页：多方案管理、可拖拽温度-转速曲线编辑（坐标轴 + 自适应等效曲线叠加）、自适应学习、THRM 双向联动。
 
-use iced::widget::{Space, column, container, row, text, text_input};
+use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Border, Length};
 use serde_json::{json, Value};
 
@@ -11,6 +11,14 @@ use crate::ui::*;
 use crate::views::scroll_col;
 
 const GPU_COLOR: iced::Color = iced::Color::from_rgb8(0x10, 0xB9, 0x81);
+
+/// 实时运行点青色：深色主题用亮天蓝，浅色主题压深一档保证胶囊白字可读；
+/// 与紫色 CPU 曲线、绿色 GPU 曲线以及红色当前温度线都能区分
+const LIVE_CYAN_DARK: iced::Color = iced::Color::from_rgb8(0x0E, 0xA5, 0xE9);
+const LIVE_CYAN_LIGHT: iced::Color = iced::Color::from_rgb8(0x02, 0x84, 0xC7);
+fn live_color(pal: Pal) -> iced::Color {
+    if pal.dark { LIVE_CYAN_DARK } else { LIVE_CYAN_LIGHT }
+}
 
 /// 学习曲线橙色：深色主题用亮橙；浅色主题用深一档橙（#B45309），白底上对比度足够
 const LEARN_ORANGE_DARK: iced::Color = iced::Color::from_rgb8(0xF5, 0x9E, 0x0B);
@@ -221,6 +229,40 @@ fn legend_box<'a>(pal: Pal, fill: iced::Color, border: iced::Color, label: &'a s
         .into()
 }
 
+/// 紧凑工具按钮：小号胶囊（比通用 btn 更窄更矮，用于参数栏顶部的撤销 / 重做 / 复制 / 粘贴）
+/// enabled 为 false 时灰显且不可点（on_press_maybe(None) 让 iced 进入 Disabled 状态）
+fn tool_btn<'a>(pal: Pal, label: &'a str, msg: Msg, enabled: bool) -> El<'a> {
+    let fg = if enabled { pal.text } else { pal.dim };
+    let weight = if enabled { iced::font::Weight::Semibold } else { iced::font::Weight::Medium };
+    button(
+        container(text(label.to_string()).size(11).color(fg).font(fnt(weight)))
+            .center_x(Length::Shrink)
+            .center_y(Length::Shrink)
+            .padding([1, 2]),
+    )
+    .on_press_maybe(if enabled { Some(msg) } else { None })
+    .padding([5, 11])
+    .style(move |_theme, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let disabled = matches!(status, button::Status::Disabled);
+        let bg = if disabled {
+            pal.panel_hi.scale_alpha(0.45)
+        } else if hovered {
+            mix(pal.panel_hi, pal.text, 0.10)
+        } else {
+            mix(pal.panel, pal.panel_hi, 0.55)
+        };
+        let border_color = if hovered && !disabled { pal.border_hi } else { pal.border };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: fg,
+            border: Border { color: border_color, width: 1.0, radius: 999.0.into() },
+            ..Default::default()
+        }
+    })
+    .into()
+}
+
 fn curve_canvas<'a>(app: &'a App, pal: Pal, bins: &[(f32, f32)], eff: &Effective) -> El<'a> {
     let use_cpu = active_is_cpu(app);
     let mut pts: Vec<(f32, f32)> = base_points(app).iter().map(|p| (p.temp as f32, p.speed as f32)).collect();
@@ -233,6 +275,7 @@ fn curve_canvas<'a>(app: &'a App, pal: Pal, bins: &[(f32, f32)], eff: &Effective
     let state_on = state.get("Enabled").and_then(Value::as_bool).unwrap_or(false);
 
     let selected = app.fc_sel.filter(|&i| i < pts.len());
+    let live_c = live_color(pal);
     let mut ed = CurveEditor {
         pal,
         which: if use_cpu { CurveWhich::Cpu } else { CurveWhich::Gpu },
@@ -246,6 +289,8 @@ fn curve_canvas<'a>(app: &'a App, pal: Pal, bins: &[(f32, f32)], eff: &Effective
         band_color: iced::Color::from_rgba8(0x10, 0xB9, 0x81, 0.10),
         vline: None,
         vline_color: iced::Color::from_rgb8(0xE1, 0x1D, 0x48),
+        live: None,
+        live_color: live_c,
         selected,
     };
 
@@ -268,8 +313,13 @@ fn curve_canvas<'a>(app: &'a App, pal: Pal, bins: &[(f32, f32)], eff: &Effective
         legend_text = Some("自适应学习已开启，但曲线控制未运行或学习状态未就绪时不会产生学习修正".to_string());
     }
     let cur_temp = if use_cpu { app.snap.cpu_temp } else { app.snap.gpu_temp };
+    let cur_rpm = if use_cpu { app.snap.cpu_fan } else { app.snap.gpu_fan };
     if cur_temp > 0.0 && cur_temp < 120.0 {
         ed.vline = Some(cur_temp as f32);
+        // 实时运行点：温度有效且转速 > 0 时才画（停转 / 未采样时不显示，避免贴在 0 RPM 底边）
+        if cur_rpm > 0 {
+            ed.live = Some((cur_temp as f32, cur_rpm as f32));
+        }
     }
 
     let legend = row![
@@ -280,6 +330,8 @@ fn curve_canvas<'a>(app: &'a App, pal: Pal, bins: &[(f32, f32)], eff: &Effective
         legend_box(pal, iced::Color::from_rgba8(0x10, 0xB9, 0x81, 0.12), iced::Color::from_rgba8(0x10, 0xB9, 0x81, 0.55), "目标温度带"),
         Space::new().width(14),
         legend_line(pal, ed.vline_color, "当前温度", true),
+        Space::new().width(14),
+        legend_line(pal, live_c, "运行点", false),
         Space::new().width(Length::Fill),
         text(format!("{} 个点", ed.pts.len())).size(11).color(pal.dim),
     ]
@@ -346,50 +398,70 @@ fn selected_point(app: &App) -> Option<(usize, CurvePt)> {
     base_points(app).get(i).copied().map(|p| (i, p))
 }
 
-/// 曲线画布下方的节点参数栏：未选中时仅一行提示，选中后可精确编辑当前节点温度 / 转速
+/// 曲线画布下方的节点参数栏：
+/// - 顶部工具行：撤销 / 重做 / 复制 / 粘贴（按历史栈、选中节点、剪贴板状态灰显）+ 右侧快捷键提示
+/// - 未选中节点时仅一行操作提示；选中后可精确编辑当前节点温度 / 转速
 fn node_param_bar<'a>(app: &'a App, pal: Pal) -> El<'a> {
-    let Some((idx, cur)) = selected_point(app) else {
-        return desc(pal, "点击曲线上任一节点可查看并微调精确温度 / 转速 · 拖拽节点调整 · 双击空白添加 · 右键删除").into();
+    let sel = selected_point(app);
+    let toolbar = row![
+        tool_btn(pal, "撤销", Msg::FcUndo, !app.fc_undo.is_empty()),
+        Space::new().width(6),
+        tool_btn(pal, "重做", Msg::FcRedo, !app.fc_redo.is_empty()),
+        Space::new().width(10),
+        tool_btn(pal, "复制", Msg::FcCopy, sel.is_some()),
+        Space::new().width(6),
+        tool_btn(pal, "粘贴", Msg::FcPaste, app.fc_clip.is_some()),
+        Space::new().width(Length::Fill),
+        text("Ctrl+Z 撤销 · Ctrl+Y 重做 · Ctrl+C / Ctrl+V 复制粘贴节点").size(11).color(pal.dim),
+    ]
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let body: El<'a> = match sel {
+        Some((idx, cur)) => {
+            let head = row![
+                badge(pal, format!("节点 #{}", idx + 1), pal.accent),
+                Space::new().width(8),
+                text(format!("当前 {}°C · {} RPM", cur.temp, cur.speed)).size(12).color(pal.sub),
+                Space::new().width(Length::Fill),
+                btn_danger(pal, "删除节点", Msg::FcDel(idx)),
+                Space::new().width(8),
+                btn_kind(pal, "应用", Msg::FcParamApply, BtnKind::Accent, true),
+            ]
+            .align_y(Alignment::Center);
+
+            let editors = row![
+                text("温度").size(12).color(pal.sub),
+                Space::new().width(6),
+                btn(pal, "−", Msg::FcParamStep(-1, 0)),
+                Space::new().width(4),
+                param_input(pal, "fc-temp-edit", "温度", app.fc_t_draft.as_str(), 70.0, |s| Msg::FcParamDraft(true, s)),
+                Space::new().width(4),
+                btn(pal, "+", Msg::FcParamStep(1, 0)),
+                Space::new().width(5),
+                text("°C").size(12).color(pal.dim),
+                Space::new().width(18),
+                text("转速").size(12).color(pal.sub),
+                Space::new().width(6),
+                btn(pal, "−", Msg::FcParamStep(0, -100)),
+                Space::new().width(4),
+                param_input(pal, "fc-rpm-edit", "转速", app.fc_s_draft.as_str(), 80.0, |s| Msg::FcParamDraft(false, s)),
+                Space::new().width(4),
+                btn(pal, "+", Msg::FcParamStep(0, 100)),
+                Space::new().width(5),
+                text("RPM").size(12).color(pal.dim),
+                Space::new().width(Length::Fill),
+            ]
+            .align_y(Alignment::Center);
+
+            let hint = desc(pal, "输入后回车或点「应用」生效；受 30–110°C / 0–6800 RPM 与相邻节点至少间隔 1°C 限制");
+
+            column![head, editors, hint].spacing(8).width(Length::Fill).into()
+        }
+        None => desc(pal, "点击曲线上任一节点可查看并微调精确温度 / 转速 · 拖拽节点调整 · 双击空白添加 · 右键删除").into(),
     };
 
-    let head = row![
-        badge(pal, format!("节点 #{}", idx + 1), pal.accent),
-        Space::new().width(8),
-        text(format!("当前 {}°C · {} RPM", cur.temp, cur.speed)).size(12).color(pal.sub),
-        Space::new().width(Length::Fill),
-        btn_danger(pal, "删除节点", Msg::FcDel(idx)),
-        Space::new().width(8),
-        btn_kind(pal, "应用", Msg::FcParamApply, BtnKind::Accent, true),
-    ]
-    .align_y(Alignment::Center);
-
-    let editors = row![
-        text("温度").size(12).color(pal.sub),
-        Space::new().width(6),
-        btn(pal, "−", Msg::FcParamStep(-1, 0)),
-        Space::new().width(4),
-        param_input(pal, "fc-temp-edit", "温度", app.fc_t_draft.as_str(), 70.0, |s| Msg::FcParamDraft(true, s)),
-        Space::new().width(4),
-        btn(pal, "+", Msg::FcParamStep(1, 0)),
-        Space::new().width(5),
-        text("°C").size(12).color(pal.dim),
-        Space::new().width(18),
-        text("转速").size(12).color(pal.sub),
-        Space::new().width(6),
-        btn(pal, "−", Msg::FcParamStep(0, -100)),
-        Space::new().width(4),
-        param_input(pal, "fc-rpm-edit", "转速", app.fc_s_draft.as_str(), 80.0, |s| Msg::FcParamDraft(false, s)),
-        Space::new().width(4),
-        btn(pal, "+", Msg::FcParamStep(0, 100)),
-        Space::new().width(5),
-        text("RPM").size(12).color(pal.dim),
-        Space::new().width(Length::Fill),
-    ]
-    .align_y(Alignment::Center);
-
-    let hint = desc(pal, "输入后回车或点「应用」生效；受 30–110°C / 0–6800 RPM 与相邻节点至少间隔 1°C 限制");
-
-    container(column![head, editors, hint].spacing(8).width(Length::Fill))
+    container(column![toolbar, body].spacing(9).width(Length::Fill))
         .padding([10, 12])
         .width(Length::Fill)
         .style(move |_| container::Style {
@@ -427,7 +499,7 @@ fn curve_editor_card<'a>(app: &'a App, pal: Pal, bins: &[(f32, f32)], eff: &Effe
     items.push(node_param_bar(app, pal));
     items.push(
         row![
-            desc(pal, "修改会立即反映在曲线上，点击「保存曲线」写入当前方案"),
+            desc(pal, "修改会立即反映在曲线上，点击「保存曲线」写入当前方案 · 白色/亮色光点为当前实际转速落点，随实时数据刷新"),
             Space::new().width(Length::Fill),
             btn_kind(pal, "保存曲线", Msg::FcSave, BtnKind::Accent, true),
         ]

@@ -257,6 +257,7 @@ struct OsdCfg {
     show_kbd: bool,
     show_perf: bool,
     show_perf_tel: bool,
+    show_ec_temps: bool,
     show_fn: bool,
     show_touchpad: bool,
     show_media: bool,
@@ -281,6 +282,7 @@ impl Default for OsdCfg {
             show_kbd: true,
             show_perf: true,
             show_perf_tel: true,
+            show_ec_temps: false,
             show_fn: true,
             show_touchpad: true,
             show_media: true,
@@ -370,6 +372,7 @@ fn load_cfg() -> (OsdCfg, Value) {
         show_kbd: cfg_bool(&cfg_json, "Osd.ShowKeyboardBacklight", d.show_kbd),
         show_perf: cfg_bool(&cfg_json, "Osd.ShowPerformanceMode", d.show_perf),
         show_perf_tel: cfg_bool(&cfg_json, "Osd.ShowPerfTelemetry", d.show_perf_tel),
+        show_ec_temps: cfg_bool(&cfg_json, "Osd.ShowEcTemps", false),
         show_fn: cfg_bool(&cfg_json, "Osd.ShowFnLock", d.show_fn),
         show_touchpad: cfg_bool(&cfg_json, "Osd.ShowTouchpad", d.show_touchpad),
         show_media: cfg_bool(&cfg_json, "Osd.ShowMedia", d.show_media),
@@ -749,7 +752,7 @@ fn perf_visual(mode: i32) -> (&'static str, u32) {
     }
 }
 
-fn perf_telemetry() -> Option<String> {
+fn perf_telemetry(show_ec: bool) -> Option<String> {
     let snap = host::call_data("Sensor.GetSnapshot", serde_json::json!({}))?;
     let mut parts: Vec<String> = Vec::new();
     let ct = get_path(&snap, "Cpu.Temperature").and_then(Value::as_i64).unwrap_or(-1);
@@ -767,6 +770,24 @@ fn perf_telemetry() -> Option<String> {
         (true, false) => parts.push(format!("风扇 {}RPM", cf)),
         (false, true) => parts.push(format!("风扇 {}RPM", gf)),
         _ => {}
+    }
+    if show_ec {
+        let ec = |path: &str| {
+            get_path(&snap, path)
+                .and_then(Value::as_i64)
+                .filter(|v| *v > 0 && *v < 150)
+        };
+        let e2 = ec("Cpu.EcTsr2");
+        let e3 = ec("Cpu.EcTsr3");
+        let e4 = ec("Cpu.EcTsr4");
+        let e5 = ec("Cpu.EcTsr5");
+        if e2.is_some() || e3.is_some() || e4.is_some() || e5.is_some() {
+            let fmt = |v: Option<i64>| match v {
+                Some(x) => x.to_string(),
+                None => "—".to_string(),
+            };
+            parts.push(format!("EC {}/{}/{}/{}°C", fmt(e2), fmt(e3), fmt(e4), fmt(e5)));
+        }
     }
     if parts.is_empty() {
         None
@@ -788,7 +809,7 @@ fn show_perf_mode(mode: i32, force: bool) {
     let mut subtitle = name.to_string();
     let title = "性能模式".to_string();
     if cfg.show_perf_tel {
-        if let Some(t) = perf_telemetry() {
+        if let Some(t) = perf_telemetry(cfg.show_ec_temps) {
             subtitle = format!("{} · {}", name, t);
         }
     }

@@ -118,6 +118,42 @@ pub fn get_fan_speeds() -> Result<FanSpeeds, String> {
     res
 }
 
+/// EC 原生 CPU 温度（MethodName.CPUThermometer=22，OutData[4] 单字节 °C）。
+/// 旧版在 LHM 失败时用它兜底；现在作为 EC TSR6 不可用时的 EC 温度后备。缓存 1s（含失败，避免每次快照都打 WMI）。
+pub fn get_cpu_thermometer() -> Result<u8, String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    static CACHE: OnceLock<Mutex<Option<(Instant, Result<u8, String>)>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, v)) = g.as_ref() {
+            if at.elapsed() < Duration::from_secs(1) {
+                return v.clone();
+            }
+        }
+    }
+    let res = get_byte(METHOD_CPU_THERMOMETER);
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some((Instant::now(), res.clone()));
+    res
+}
+
+/// EC 最大风扇转速（MethodName.MaxFanSpeed=21）：固件未文档化返回布局，返回 OutData 负载（`[4..]`；
+/// 前 4 字节是 MI 协议头）。本机实测负载全 0（未返回数据），仅作诊断。
+pub fn get_max_fan_speed_raw() -> Result<Vec<u8>, String> {
+    let out = get_bytes(METHOD_MAX_FAN_SPEED, &[])?;
+    if out.len() <= 4 {
+        return Err(format!("MaxFanSpeed 返回长度不足 ({} 字节)", out.len()));
+    }
+    Ok(out[4..].to_vec())
+}
+
+/// 键盘背光/灯效状态（MethodName.RgbKeyboardStatus=10）。
+pub fn get_keyboard_status() -> Result<u8, String> {
+    get_byte(METHOD_KEYBOARD_STATUS)
+}
+
 /// 写 CPU 功耗墙 / 温度墙等（CPUPower，种类见 `CPU_POWER_*`）。
 pub fn set_cpu_power(kind: u8, value: u8) -> Result<(), String> {
     set_bytes(METHOD_CPU_POWER, &[kind, value])

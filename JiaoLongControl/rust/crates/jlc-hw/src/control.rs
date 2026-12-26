@@ -69,9 +69,32 @@ pub fn apply_gpu_caps(cfg: &Config, core_max: i32, mem_max: i32) -> Result<Strin
     Ok(format!("GPU≤{}MHz / 显存≤{}MHz", core_cap, mem_cap))
 }
 
+/// 以隐藏窗口后台执行外部命令（经系统命令行解释器 /C，不等待结束）。
+pub fn run_hidden_command(cmd: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut b = std::process::Command::new("cmd");
+    // /S：整条命令按「剥离首尾引号」规则解析一次，命令含带空格路径的引号也不会被拆散
+    b.raw_arg(format!("/S /C \"{cmd}\""));
+    b.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    b.creation_flags(CREATE_NO_WINDOW);
+    let mut child = b.spawn().map_err(|e| format!("启动命令失败: {e}"))?;
+    // 后台回收子进程句柄，避免长时间运行导致句柄/进程表项滞留
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 fn run_powercfg(args: &[&str]) -> Result<(), String> {
+    // 隐藏控制台窗口：不带 CREATE_NO_WINDOW 时每次调用 powercfg 都会闪一下黑框
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = std::process::Command::new("powercfg")
         .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("启动 powercfg 失败: {e}"))?;
     if out.status.success() {
@@ -239,6 +262,13 @@ pub fn apply_scene(cfg: &mut Config, scene_name: &str) -> Result<String, String>
     }
     cfg.scenes.active_scene = scene.name.clone();
     save(cfg)?;
+    // 场景激活钩子：用户配置的外部命令，隐藏窗口后台执行，不等待结束
+    if !scene.on_activate_command.trim().is_empty() {
+        match run_hidden_command(scene.on_activate_command.trim()) {
+            Ok(()) => parts.push("钩子命令已启动".to_string()),
+            Err(e) => parts.push(format!("钩子命令失败({e})")),
+        }
+    }
     Ok(format!(
         "已切换到场景「{}」：{}",
         scene.name,

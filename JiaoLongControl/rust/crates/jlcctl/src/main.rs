@@ -10,6 +10,7 @@ fn usage() {
          \x20 jlcctl snapshot                      输出完整传感器快照 (JSON)\n\
          \x20 jlcctl vrm                           读取 VRM 供电温度 (SMU PMTable)\n\
          \x20 jlcctl ec                            读取 EC TSR6..TSR9 温度\n\
+         \x20 jlcctl ec-scan                        只读扫描 EC 0x8410..0x841F（含宽范围非零扫描）与未接 EC 方法 (诊断)\n\
          \x20 jlcctl lock-gpu <min> <max>          锁 GPU 核心频率范围 (NVML)\n\
          \x20 jlcctl reset-gpu                     解除 GPU 核心频率锁定\n\
          \x20 jlcctl lock-mem <min> <max>          锁显存频率范围 (NVML)\n\
@@ -90,6 +91,73 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Err(err) => return Err(err),
         },
+        "ec-scan" => {
+            println!("== EC RAM 0x8410..0x841F（只读扫描）==");
+            let mut ec_err = String::new();
+            match ec::global() {
+                Ok(e) => {
+                    for (addr, val) in e.scan_temps_block() {
+                        let role = match addr {
+                            0x8410..=0x8413 => format!("固件版本字节 {}", addr - 0x8410 + 1),
+                            0x8414..=0x841B => "未文档化（TSR 候选）".to_string(),
+                            0x841C..=0x841F => format!("TSR{}", addr - 0x841C + 6),
+                            _ => String::new(),
+                        };
+                        match val {
+                            Some(v) => println!("  0x{addr:04X}  {v:>3}  (0x{v:02X})  {role}"),
+                            None => println!("  0x{addr:04X}  读取失败  {role}"),
+                        }
+                    }
+                }
+                Err(err) => {
+                    ec_err = err.clone();
+                    println!("  EC 不可用: {err}");
+                }
+            }
+            if ec_err.is_empty() {
+                println!("== EC 方法探测 ==");
+            } else {
+                println!("== EC 方法探测（EC RAM 不可用，仍尝试方法通道）==");
+            }
+            match firmware::get_cpu_thermometer() {
+                Ok(v) => println!("  CPUThermometer(22)   = {v}"),
+                Err(e) => println!("  CPUThermometer(22)   = 失败: {e}"),
+            }
+            match firmware::get_max_fan_speed_raw() {
+                Ok(b) => println!(
+                    "  MaxFanSpeed(21)      = {}",
+                    b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(" ")
+                ),
+                Err(e) => println!("  MaxFanSpeed(21)      = 失败: {e}"),
+            }
+            match firmware::get_keyboard_status() {
+                Ok(v) => println!("  RgbKeyboardStatus(10)= {v}"),
+                Err(e) => println!("  RgbKeyboardStatus(10)= 失败: {e}"),
+            }
+            match firmware::get_system_per_mode() {
+                Ok(v) => println!("  SystemPerMode(8)     = {v}"),
+                Err(e) => println!("  SystemPerMode(8)     = 失败: {e}"),
+            }
+            if ec_err.is_empty() {
+                if let Ok(e) = ec::global() {
+                    println!("== 宽范围只读扫描 0x8000..0x85FF / 0xC800..0xC8FF 非零寄存器 ==");
+                    let wide = e.scan_wide();
+                    if wide.is_empty() {
+                        println!("  无非零项");
+                    } else {
+                        for chunk in wide.chunks(6) {
+                            let line = chunk
+                                .iter()
+                                .map(|(a, v)| format!("0x{a:04X}=0x{v:02X}"))
+                                .collect::<Vec<_>>()
+                                .join("  ");
+                            println!("  {line}");
+                        }
+                        println!("  共 {} 项", wide.len());
+                    }
+                }
+            }
+        }
         "lock-gpu" => {
             if args.len() < 3 {
                 return Err("用法: jlcctl lock-gpu <min> <max>".into());

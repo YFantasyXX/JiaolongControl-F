@@ -9,7 +9,7 @@
 #![allow(non_snake_case)]
 
 use crate::config::{self, AdaptiveFanSection, Config, FanPoint};
-use crate::{ec, nvml, win};
+use crate::{ec, firmware, nvml, win};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1186,16 +1186,22 @@ fn control_tick(engine: &Mutex<Engine>, get_cfg: &ConfigGetter) -> Result<(), St
     let cfg = get_cfg();
     let adaptive_cfg = &cfg.fan.adaptive;
 
-    // 1) CPU 温度：EC TSR6（对齐 CPU.GetCPUThermometer）
+    // 1) CPU 温度（EC 优先）：TSR6（EC 热电偶）不可用时退回 EC CPUThermometer（方法 22）
     let raw_cpu_temp: f64 = match ec::global() {
         Ok(ec) => {
             let t = ec.tsr_temps().0;
-            if t <= 0 {
-                let mut e = engine.lock().unwrap_or_else(|x| x.into_inner());
-                handle_sensor_fail(&mut e, "CPU 温度读取失败");
-                return Ok(());
+            if t > 0 {
+                t as f64
+            } else {
+                match firmware::get_cpu_thermometer() {
+                    Ok(v) if v > 0 && v < 150 => v as f64,
+                    _ => {
+                        let mut e = engine.lock().unwrap_or_else(|x| x.into_inner());
+                        handle_sensor_fail(&mut e, "CPU 温度读取失败");
+                        return Ok(());
+                    }
+                }
             }
-            t as f64
         }
         Err(_) => {
             let mut e = engine.lock().unwrap_or_else(|x| x.into_inner());

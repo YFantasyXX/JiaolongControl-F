@@ -1792,12 +1792,88 @@ fn dispatch_with_origin(
             lines.push("----------------------------------------".to_string());
             let summary = format!("{} 项检查", checks.len());
             let report_path = extras::export_diagnostics(&lines.join("\r\n")).unwrap_or_default();
+            let report_text = lines.join("\r\n");
             ok(
                 "诊断完成",
                 json!({
                     "ReportPath": report_path,
+                    "ReportText": report_text,
                     "Checks": checks,
                     "Summary": summary,
+                }),
+            )
+        }
+        "Maintenance.EcScan" => {
+            // 纯只读：EC RAM 0x8410..0x841F 整块扫描 + 之前未接的 EC 方法探测（不写任何寄存器）
+            let mut ec_error = String::new();
+            let mut block: Vec<Value> = Vec::new();
+            let mut wide: Vec<Value> = Vec::new();
+            match ec::global() {
+                Ok(e) => {
+                    for (addr, val) in e.scan_temps_block() {
+                        let (role, candidate) = match addr {
+                            0x8410..=0x8413 => (format!("固件版本字节 {}", addr - 0x8410 + 1), false),
+                            0x8414..=0x8416 => ("未文档化（保留）".to_string(), false),
+                            0x8417 => ("TSR1（本机 0 = 未接）".to_string(), false),
+                            0x8418..=0x841B => (
+                                format!(
+                                    "TSR{}（0x8418..0x841B 实测有效温度）",
+                                    addr - 0x8417 + 1
+                                ),
+                                false,
+                            ),
+                            0x841C..=0x841F => (format!("TSR{}", addr - 0x841C + 6), false),
+                            _ => (String::new(), false),
+                        };
+                        block.push(json!({
+                            "Addr": addr,
+                            "AddrHex": format!("0x{addr:04X}"),
+                            "Value": val,
+                            "ValueHex": val.map(|v| format!("0x{v:02X}")),
+                            "Role": role,
+                            "Candidate": candidate,
+                        }));
+                    }
+                    // 宽范围只读扫描（0x8000..=0x85FF + 0xC800..=0xC8FF），仅非零项
+                    for (a, v) in e.scan_wide() {
+                        wide.push(json!({ "AddrHex": format!("0x{a:04X}"), "Value": v }));
+                    }
+                }
+                Err(e) => ec_error = e,
+            }
+            let hex_bytes = |b: &[u8]| b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(" ");
+            let thermometer = firmware::get_cpu_thermometer();
+            let max_fan = firmware::get_max_fan_speed_raw();
+            let kb_status = firmware::get_keyboard_status();
+            let per_mode = firmware::get_system_per_mode();
+            let fan_speeds = firmware::get_fan_speeds();
+            let (tsr6, tsr7, tsr8, tsr9) = ec::global().map(|e| e.tsr_temps()).unwrap_or((-1, -1, -1, -1));
+            let (tsr2, tsr3, tsr4, tsr5) = ec::global().map(|e| e.tsr_aux_temps()).unwrap_or((-1, -1, -1, -1));
+            ok(
+                "EC 只读扫描完成",
+                json!({
+                    "EcReady": ec_error.is_empty(),
+                    "EcError": ec_error,
+                    "Block": block,
+                    "Wide": wide,
+                    "CpuThermometer": thermometer.as_ref().ok().copied(),
+                    "CpuThermometerError": thermometer.as_ref().err().cloned().unwrap_or_default(),
+                    "MaxFanSpeedRaw": max_fan.as_ref().ok().map(|b| hex_bytes(b)).unwrap_or_default(),
+                    "MaxFanSpeedError": max_fan.as_ref().err().cloned().unwrap_or_default(),
+                    "KeyboardStatus": kb_status.as_ref().ok().copied(),
+                    "KeyboardStatusError": kb_status.as_ref().err().cloned().unwrap_or_default(),
+                    "SystemPerMode": per_mode.as_ref().ok().copied(),
+                    "Tsr2": tsr2,
+                    "Tsr3": tsr3,
+                    "Tsr4": tsr4,
+                    "Tsr5": tsr5,
+                    "Tsr6": tsr6,
+                    "Tsr7": tsr7,
+                    "Tsr8": tsr8,
+                    "Tsr9": tsr9,
+                    "FanCpuRpm": fan_speeds.as_ref().map(|f| f.cpu_rpm).unwrap_or(0),
+                    "FanGpuRpm": fan_speeds.as_ref().map(|f| f.gpu_rpm).unwrap_or(0),
+                    "FanError": fan_speeds.as_ref().err().cloned().unwrap_or_default(),
                 }),
             )
         }

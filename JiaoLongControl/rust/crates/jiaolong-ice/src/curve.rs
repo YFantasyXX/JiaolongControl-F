@@ -79,6 +79,9 @@ pub struct CurveEditor {
     /// 当前温度竖线
     pub vline: Option<f32>,
     pub vline_color: Color,
+    /// 实时运行点 (当前温度 °C, 当前风扇转速 RPM)；无效为 None
+    pub live: Option<(f32, f32)>,
+    pub live_color: Color,
     /// 当前选中节点下标（按温度升序，与 pts 一致）；由参数栏点击/画布点击共同维护
     pub selected: Option<usize>,
 }
@@ -312,6 +315,44 @@ impl CurveEditor {
                 Stroke { style: Style::Solid(Color::WHITE), width: if sel { 2.0 } else { 1.5 }, ..Default::default() },
             );
         }
+
+        // 实时运行点（当前温度 × 当前实际转速）：水平虚线引导 + 光点标记 + 胶囊标签
+        // 画在曲线与节点之上，避免被选中光环 / 学习曲线遮挡
+        if let Some((lt, ls)) = self.live {
+            if (T_MIN..=T_MAX).contains(&lt) && (0.0..=S_MAX).contains(&ls) {
+                let lc = self.live_color;
+                let lp = Point::new(pl.x(lt), pl.y(ls));
+                // 1) 水平引导虚线：绘图区左边 → 运行点
+                let guide = Stroke {
+                    style: Style::Solid(lc.scale_alpha(0.55)),
+                    width: 1.2,
+                    line_dash: LineDash { segments: &[3.0, 3.0], offset: 0 },
+                    ..Default::default()
+                };
+                frame.stroke(&Path::line(Point::new(pl.l, lp.y), lp), guide);
+                // 2) 光晕圆 + 外环 + 白色实心内点
+                frame.fill(&Path::circle(lp, 11.0), lc.scale_alpha(0.18));
+                frame.stroke(
+                    &Path::circle(lp, 6.0),
+                    Stroke { style: Style::Solid(lc), width: 2.0, ..Default::default() },
+                );
+                frame.fill(&Path::circle(lp, 3.5), Color::WHITE);
+                // 3) 胶囊标签：默认右上方；右侧越界改放左侧，上方越界改放下方，始终夹在绘图区内
+                let txt = format!("运行点 {:.0}°C · {:.0} RPM", lt, ls);
+                let bw = text_w(&txt, 10.5) + 14.0;
+                let bh = 18.0;
+                let gap = 12.0;
+                let bx = if lp.x + gap + bw <= pl.l + pl.w {
+                    lp.x + gap
+                } else {
+                    (lp.x - gap - bw).max(pl.l)
+                };
+                let by = if lp.y - gap - bh >= pl.t { lp.y - gap - bh } else { lp.y + gap };
+                let by = by.clamp(pl.t, (pl.bottom() - bh).max(pl.t));
+                frame.fill(&Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, bh), 9.0.into()), lc);
+                fill_text(frame, txt, Point::new(bx + bw / 2.0, by + bh / 2.0), 10.5, Color::WHITE, TextAlign::Center, VAlign::Center);
+            }
+        }
     }
 
     fn draw_dynamic(&self, frame: &mut canvas::Frame, state: &CurveState, w: f32, h: f32) {
@@ -543,6 +584,11 @@ impl Program<Msg> for CurveEditor {
         if let Some(v) = self.vline {
             hh = hh.rotate_left(3) ^ v.to_bits() as u64;
         }
+        // 实时运行点画在静态层上：坐标变化必须让缓存失效（1 位标记区分 None 与 Some，避免与坐标哈希碰撞）
+        if let Some((lt, ls)) = self.live {
+            hh = hh.rotate_left(19) ^ lt.to_bits() as u64 ^ (ls.to_bits() as u64).rotate_left(29);
+        }
+        hh = hh.wrapping_mul(131) ^ u64::from(self.live.is_some());
         hh = hh.wrapping_mul(31) ^ u64::from(self.show_learned);
         // 选中节点画在静态层上：下标变化必须让缓存失效（+1 区分 None 与 Some(0)）
         hh = hh.rotate_left(13) ^ u64::from(self.selected.map(|i| i as u32 + 1).unwrap_or(0));
@@ -551,6 +597,7 @@ impl Program<Msg> for CurveEditor {
         hh = hash_color(hh, self.overlay_color);
         hh = hash_color(hh, self.band_color);
         hh = hash_color(hh, self.vline_color);
+        hh = hash_color(hh, self.live_color);
         hh = hash_color(hh, self.pal.panel);
         hh = hash_color(hh, self.pal.text);
         hh = hash_color(hh, self.pal.dim);

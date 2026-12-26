@@ -62,9 +62,12 @@ OutputBaseFilename=JiaoLongControl-v{#AppVersion}_Setup
 SetupIconFile=..\JiaoLongControl\rust\crates\jiaolong-ice\icons\icon.ico
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern dark
+; dynamic: 跟随 Windows 系统浅色/深色外观（Inno Setup 6.6+）；原来写死 dark 会在浅色系统里强行黑底
+WizardStyle=modern dynamic
 WizardSizePercent=110
-WizardImageBackColor=$000F0806
+; 浅色模式右/下发匹配主程序浅色背景 (#eef1f7 → COLORREF $00BBGGRR)；深色模式保持原深蓝黑 (#070a12)
+WizardImageBackColor=$00F7F1EE
+WizardImageBackColorDynamicDark=$000F0806
 ; 品牌向导图: 左侧竖幅(164x314)与右上角标(55x55, 透明底32位BMP), 由 tools/make-installer-assets.py 生成
 ; 右上角标带 alpha 通道, 随向导页眉深浅底色自适应; 左侧竖幅为 24 位 BMP 不受该指令影响
 WizardImageFile=installer-assets\wizard-side.bmp

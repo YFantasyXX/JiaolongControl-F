@@ -7,7 +7,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectang
 use crate::anim::{ease_out_cubic, lerp};
 use crate::app::{App, ConfirmKind, Modal, Msg, Page, TextPurpose};
 use crate::icons;
-use crate::ui::{BtnKind, Pal, btn_kind, dot, fnt, gap, hgap, input, lin, mix, with_a};
+use crate::ui::{BtnKind, Pal, btn_kind, dot, fnt, gap, hgap, input, lin, lin_h, mix, with_a};
 use crate::views;
 
 const SIDE_COLLAPSED_W: f32 = 78.0;
@@ -22,7 +22,8 @@ pub fn view(app: &App) -> Element<'_, Msg> {
     }
 
     let t = ease_out_cubic(app.trans_t);
-    let faded = pal.fade(t);
+    // 过渡结束后直接复用原调色板：省去每帧 18 次颜色混合，并避免 mix(bg, c, 1.0) 的浮点舍入偏差
+    let faded = if t >= 1.0 { pal } else { pal.fade(t) };
     let page: Element<'_, Msg> = views::view(app, faded);
     // 页面切换：内容从下方 12px 处上移归位（配合配色淡入）
     let slide = ((1.0 - t) * 12.0).round();
@@ -57,18 +58,19 @@ pub fn view(app: &App) -> Element<'_, Msg> {
         .style(move |_| container::Style { background: Some(pal.bg.into()), ..Default::default() })
         .into();
 
-    let mut layers: Vec<Element<'_, Msg>> = vec![base];
+    // 绝大多数帧没有浮层：直接返回 base，不做 Vec 分配
+    if app.toast.is_none() && app.modal.is_none() {
+        return base;
+    }
+    let mut layers: Vec<Element<'_, Msg>> = Vec::with_capacity(3);
+    layers.push(base);
     if let Some((msg, is_err)) = &app.toast {
-        layers.push(toast_overlay(pal, msg.clone(), *is_err, app.toast_t, app.toast_out_t));
+        layers.push(toast_overlay(pal, msg.as_str(), *is_err, app.toast_t, app.toast_out_t));
     }
     if app.modal.is_some() {
         layers.push(modal_overlay(app, pal));
     }
-    if layers.len() > 1 {
-        stack(layers).width(Length::Fill).height(Length::Fill).into()
-    } else {
-        layers.pop().unwrap_or_else(|| Space::new().into())
-    }
+    stack(layers).width(Length::Fill).height(Length::Fill).into()
 }
 
 fn content_bg(pal: Pal) -> Background {
@@ -200,13 +202,14 @@ fn loading_view(app: &App, pal: Pal) -> Element<'_, Msg> {
     let err_box: Element<'_, Msg> = if let Some((msg, is_err)) = app.toast.as_ref() {
         let colr = if *is_err { pal.danger } else { pal.ok };
         container(
-            text(msg.clone())
+            text(msg.as_str())
                 .size(11)
                 .color(colr)
+                .line_height(1.5)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
         )
-        .padding([8, 16])
-        .max_width(560.0)
+        .padding([9, 18])
+        .max_width(580.0)
         .style(move |_| container::Style {
             background: Some(mix(pal.panel, colr, 0.10).into()),
             border: Border { color: mix(pal.border, colr, 0.45), width: 1.0, radius: 10.0.into() },
@@ -219,16 +222,17 @@ fn loading_view(app: &App, pal: Pal) -> Element<'_, Msg> {
     container(
         column![
             hero,
-            gap(12.0),
+            gap(14.0),
             text("JiaoLong Control").size(24).color(pal.text).font(fnt(iced::font::Weight::Bold)),
-            container(text(format!("v{}", app.version)).size(11).color(pal.sub)).padding([3, 10]).style(move |_| container::Style {
-                background: Some(pal.panel_hi.into()),
-                border: Border { color: pal.border, width: 1.0, radius: 999.0.into() },
+            gap(2.0),
+            container(text(format!("v{}", app.version)).size(11).color(pal.sub)).padding([3, 12]).style(move |_| container::Style {
+                background: Some(mix(pal.panel, pal.accent, 0.12).into()),
+                border: Border { color: mix(pal.border, pal.accent, 0.42), width: 1.0, radius: 999.0.into() },
                 ..Default::default()
             }),
-            gap(10.0),
+            gap(12.0),
             status,
-            gap(4.0),
+            gap(6.0),
             err_box,
         ]
         .align_x(Alignment::Center),
@@ -257,12 +261,12 @@ fn titlebar<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
 
     let brand = row![
         icons::app_icon(20.0),
-        hgap(10.0),
-        text("JiaoLong Control".to_string())
+        hgap(11.0),
+        text("JiaoLong Control")
             .size(13)
             .color(pal.text)
             .font(fnt(iced::font::Weight::Semibold)),
-        hgap(8.0),
+        hgap(9.0),
         ver,
     ]
     .align_y(Alignment::Center);
@@ -284,14 +288,25 @@ fn titlebar<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
             .height(Length::Fixed(32.0))
             .padding(0)
             .style(move |_t, status| {
-                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                // 悬停：普通按钮浅提亮 / 关闭按钮红底白字；按下：底色再压一档
+                let hovered = matches!(status, button::Status::Hovered);
+                let pressed = matches!(status, button::Status::Pressed);
+                let bg = if pressed {
+                    Some((if danger { mix(pal.danger, pal.panel, 0.22) } else { mix(pal.panel_hi, pal.bg, 0.35) }).into())
+                } else if hovered {
+                    Some((if danger { pal.danger } else { mix(pal.panel_hi, pal.text, 0.07) }).into())
+                } else {
+                    None
+                };
                 button::Style {
-                    background: if hovered {
-                        Some(if danger { pal.danger } else { mix(pal.panel_hi, pal.text, 0.06) }.into())
+                    background: bg,
+                    text_color: if danger && (hovered || pressed) {
+                        Color::WHITE
+                    } else if hovered || pressed {
+                        pal.text
                     } else {
-                        None
+                        pal.sub
                     },
-                    text_color: if hovered && danger { Color::WHITE } else if hovered { pal.text } else { pal.sub },
                     border: Border { color: Color::TRANSPARENT, width: 0.0, radius: 9.0.into() },
                     ..Default::default()
                 }
@@ -306,7 +321,8 @@ fn titlebar<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
         winbtn("✕", Msg::Close, true),
     ]
     .align_y(Alignment::Center)
-    .padding([0, 8])
+    .spacing(2)
+    .padding([0, 10])
     .width(Length::Fill)
     .height(Length::Fixed(44.0));
 
@@ -349,7 +365,7 @@ fn item_content<'a>(
     let a = ((s - 0.12) / 0.68).clamp(0.0, 1.0);
     let slide = 7.0 * (1.0 - a);
     let label_el: Element<'a, Msg> = container(
-        text(label.to_string())
+        text(label)
             .size(13)
             .color(with_a(fg, a))
             .wrapping(iced::widget::text::Wrapping::None)
@@ -440,7 +456,7 @@ fn group_label<'a>(pal: Pal, label: &'a str, s: f32) -> Element<'a, Msg> {
     }
     if s >= 0.9995 {
         // 精确保持原展开态布局
-        return container(text(label.to_string()).size(10).color(pal.dim).font(fnt(iced::font::Weight::Semibold)))
+        return container(text(label).size(10).color(pal.dim).font(fnt(iced::font::Weight::Semibold)))
             .padding(iced::Padding { top: 8.0, right: 0.0, bottom: 2.0, left: 12.0 })
             .into();
     }
@@ -461,7 +477,7 @@ fn group_label<'a>(pal: Pal, label: &'a str, s: f32) -> Element<'a, Msg> {
     .height(Length::Fixed(h))
     .into();
     let label_layer: Element<'a, Msg> = container(
-        text(label.to_string())
+        text(label)
             .size(10)
             .color(with_a(pal.dim, a_label))
             .wrapping(iced::widget::text::Wrapping::None)
@@ -559,12 +575,12 @@ fn sidebar<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
         row![
             s_icon,
             hgap(12.0),
-            text("系统设置".to_string())
+            text("系统设置")
                 .size(13)
                 .color(if s_active { pal.text } else { pal.sub })
                 .font(s_font),
             Space::new().width(Length::Fill),
-            text("›".to_string()).size(15).color(if s_active { pal.accent } else { pal.dim }),
+            text("›").size(15).color(if s_active { pal.accent } else { pal.dim }),
         ]
         .align_y(Alignment::Center)
         .into()
@@ -572,7 +588,7 @@ fn sidebar<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
         // 过渡态：与导航项同构（图标滑动 + 文字裁剪揭示 + 尾部箭头淡入）
         let arrow_a = ((s - 0.35) / 0.55).clamp(0.0, 1.0);
         let arrow: Element<'a, Msg> = container(
-            text("›".to_string())
+            text("›")
                 .size(15)
                 .color(with_a(if s_active { pal.accent } else { pal.dim }, arrow_a))
                 .wrapping(iced::widget::text::Wrapping::None),
@@ -667,34 +683,45 @@ fn sidebar<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
         .into()
 }
 
-fn toast_overlay(pal: Pal, msg: String, is_err: bool, t_in: f32, t_out: f32) -> Element<'static, Msg> {
+fn toast_overlay<'a>(pal: Pal, msg: &'a str, is_err: bool, t_in: f32, t_out: f32) -> Element<'a, Msg> {
     // 入场：从上方 18px 处滑入 + 淡入；退场：再上移 10px + 淡出（由 AnimTick 推进，播完才移除）
     let intro = ease_out_cubic(t_in);
     let outro = ease_out_cubic(t_out);
     let k = intro * (1.0 - outro);
     let offset = 18.0 * (1.0 - intro) + 10.0 * outro;
     let color = if is_err { pal.danger } else { pal.ok };
-    let dot = container(Space::new().width(Length::Fixed(7.0)).height(Length::Fixed(7.0))).style(move |_| {
+    // 左侧语义色竖条（替代原圆点）：带同色微辉光，随整体淡入/淡出同步
+    let bar = container(Space::new().width(Length::Fixed(3.5)).height(Length::Fixed(16.0))).style(move |_| {
         container::Style {
             background: Some(with_a(color, k).into()),
-            border: Border { color: with_a(color, k), width: 0.0, radius: 99.0.into() },
+            border: Border { color: Color::TRANSPARENT, width: 0.0, radius: 2.0.into() },
+            shadow: Shadow {
+                color: with_a(mix(Color::TRANSPARENT, color, 0.55), k),
+                offset: Vector::new(0.0, 0.0),
+                blur_radius: 6.0,
+            },
             ..Default::default()
         }
     });
     let base_shadow = pal.card_shadow();
     let card = container(
         row![
-            dot,
-            hgap(10.0),
+            bar,
+            hgap(12.0),
             text(msg).size(12).color(with_a(pal.text, k)).font(fnt(iced::font::Weight::Medium))
         ]
         .align_y(Alignment::Center),
     )
-    .padding([10, 18])
+    .padding([12, 20])
     .style(move |_| container::Style {
         background: Some(lin(with_a(pal.panel_hi, k), with_a(pal.panel, k))),
-        border: Border { color: with_a(mix(pal.border, color, 0.55), k), width: 1.0, radius: 999.0.into() },
-        shadow: Shadow { color: with_a(base_shadow.color, k), ..base_shadow },
+        border: Border { color: with_a(mix(pal.border, color, 0.58), k), width: 1.0, radius: 999.0.into() },
+        // 在卡片阴影基础上略加深/加扩散，让浮层从内容区里“托”起来
+        shadow: Shadow {
+            color: with_a(base_shadow.color, (k * 1.15).min(1.0)),
+            offset: Vector::new(0.0, base_shadow.offset.y + 2.0),
+            blur_radius: base_shadow.blur_radius + 8.0,
+        },
         ..Default::default()
     });
     container(card)
@@ -706,11 +733,29 @@ fn toast_overlay(pal: Pal, msg: String, is_err: bool, t_in: f32, t_out: f32) -> 
         .into()
 }
 
+/// 弹窗标题下的细分隔线：强调色混合，从左到右渐隐（随弹窗整体淡入）
+fn modal_divider<'a>(pal: Pal) -> Element<'a, Msg> {
+    container(Space::new().width(Length::Fill).height(Length::Fixed(1.0)))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(lin_h(mix(pal.border, pal.accent, 0.32), with_a(pal.border, 0.0)).into()),
+            ..Default::default()
+        })
+        .into()
+}
+
 fn modal_overlay<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
     // 入场：遮罩淡入 + 卡片整体淡入并从下方 10px 处轻微上滑（关闭立即消失，不再播退场）
     let e = ease_out_cubic(app.modal_t);
     let dark = pal.dark;
+    let pal0 = pal;
     let pal = pal.with_alpha(e);
+    // 外阴影混入少量强调色：深色主题呈现为克制的 accent 微光，浅色主题保持中性柔和投影
+    let shadow_tone = if dark {
+        mix(Color::from_rgb8(0x02, 0x03, 0x08), pal0.accent, 0.28)
+    } else {
+        mix(Color::from_rgb8(0x0f, 0x17, 0x2a), pal0.accent, 0.10)
+    };
     let body: Element<'a, Msg> = match app.modal.as_ref() {
         Some(Modal::Text(p)) => {
             let (title, hint) = match p {
@@ -722,19 +767,20 @@ fn modal_overlay<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
                 TextPurpose::SceneRename(_) => ("重命名场景", "输入新的场景名称（最多 20 个字符）"),
             };
             column![
-                text(title).size(17).color(pal.text),
-                text(hint).size(11).color(pal.dim),
-                gap(4.0),
-                input(pal, "名称", &app.input, Msg::Input),
+                text(title).size(17).color(pal.text).font(fnt(iced::font::Weight::Semibold)),
+                modal_divider(pal),
+                text(hint).size(11).color(pal.dim).line_height(1.5),
                 gap(6.0),
+                input(pal, "名称", &app.input, Msg::Input),
+                gap(8.0),
                 row![
                     Space::new().width(Length::Fill),
                     btn_kind(pal, "取消", Msg::ModalClose, BtnKind::Ghost, false),
-                    hgap(8.0),
+                    hgap(10.0),
                     btn_kind(pal, "确定", Msg::ModalConfirm, BtnKind::Accent, true),
                 ],
             ]
-            .spacing(8)
+            .spacing(10)
             .into()
         }
         Some(Modal::Confirm(k)) => {
@@ -759,32 +805,34 @@ fn modal_overlay<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
                 }
             };
             column![
-                text(title).size(17).color(pal.text),
-                text(body_txt).size(12).color(pal.sub),
-                gap(10.0),
+                text(title).size(17).color(pal.text).font(fnt(iced::font::Weight::Semibold)),
+                modal_divider(pal),
+                text(body_txt).size(12).color(pal.sub).line_height(1.55),
+                gap(12.0),
                 row![
                     Space::new().width(Length::Fill),
                     btn_kind(pal, "取消", Msg::ModalClose, BtnKind::Ghost, false),
-                    hgap(8.0),
+                    hgap(10.0),
                     btn_kind(pal, "确定", Msg::ModalConfirm, BtnKind::Danger, false),
                 ],
             ]
-            .spacing(8)
+            .spacing(10)
             .into()
         }
         None => column![].into(),
     };
 
     let card = container(body)
-        .padding(26)
-        .width(Length::Fixed(450.0))
+        .padding([28, 30])
+        .width(Length::Fixed(456.0))
         .style(move |_| container::Style {
-            background: Some(lin(pal.panel_hi, pal.panel)),
-            border: Border { color: mix(pal.border, pal.accent, 0.45), width: 1.0, radius: 18.0.into() },
+            // 背景顶部微混强调色 + 强调色描边：给弹窗边缘一层克制的 accent 微光
+            background: Some(lin(mix(pal.panel_hi, pal.accent, 0.05), pal.panel)),
+            border: Border { color: mix(pal.border, pal.accent, 0.50), width: 1.0, radius: 18.0.into() },
             shadow: Shadow {
-                color: Color::from_rgba8(0x00, 0x00, 0x00, (if dark { 0.55 } else { 0.22 }) * e),
+                color: with_a(shadow_tone, (if dark { 0.62 } else { 0.26 }) * e),
                 offset: Vector::new(0.0, 12.0),
-                blur_radius: 40.0,
+                blur_radius: 42.0,
             },
             ..Default::default()
         });

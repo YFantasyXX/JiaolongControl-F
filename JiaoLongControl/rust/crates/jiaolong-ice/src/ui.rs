@@ -148,14 +148,23 @@ impl Pal {
     }
 
     pub fn card_style(self) -> container::Style {
+        // 全部颜色从调色板派生（不硬编码）：页面淡入（Pal::fade）/弹窗淡入（with_alpha）时卡片背景同步过渡
         let (top, bottom) = if self.dark {
-            (Color::from_rgb8(0x17, 0x1f, 0x30), Color::from_rgb8(0x10, 0x16, 0x24))
+            (mix(self.panel, self.panel_hi, 0.62), mix(self.panel, self.bg, 0.40))
         } else {
-            (Color::from_rgb8(0xff, 0xff, 0xff), Color::from_rgb8(0xfb, 0xfc, 0xff))
+            (mix(self.panel, self.panel_hi, 0.18), mix(self.panel, self.bg, 0.35))
+        };
+        // 柔和边框差：深色提亮少许形成受光描边，浅色略收紧，避免纯白卡片在浅底上发灰
+        let border = mix(self.border, self.text, if self.dark { 0.10 } else { 0.06 });
+        // 深色主题：顶部 ~5% 叠一层极淡高光（模拟上缘受光），主体仍为纵向渐变
+        let bg = if self.dark {
+            lin3(mix(top, self.text, 0.045), top, bottom, 0.05)
+        } else {
+            lin(top, bottom)
         };
         container::Style {
-            background: Some(lin(top, bottom)),
-            border: Border { color: self.border, width: 1.0, radius: 16.0.into() },
+            background: Some(bg),
+            border: Border { color: border, width: 1.0, radius: 16.0.into() },
             shadow: self.card_shadow(),
             ..Default::default()
         }
@@ -164,15 +173,15 @@ impl Pal {
     pub fn card_shadow(self) -> Shadow {
         if self.dark {
             Shadow {
-                color: Color::from_rgba8(0x00, 0x00, 0x00, 0.34),
-                offset: Vector::new(0.0, 6.0),
-                blur_radius: 16.0,
+                color: with_a(mix(self.bg, Color::BLACK, 0.55), 0.42),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 20.0,
             }
         } else {
             Shadow {
-                color: Color::from_rgba8(0x0f, 0x17, 0x2a, 0.07),
-                offset: Vector::new(0.0, 4.0),
-                blur_radius: 14.0,
+                color: with_a(mix(self.text, Color::BLACK, 0.15), 0.085),
+                offset: Vector::new(0.0, 5.0),
+                blur_radius: 16.0,
             }
         }
     }
@@ -223,6 +232,18 @@ pub fn lin_h(left: Color, right: Color) -> Background {
     )
 }
 
+/// 三段纵向渐变（顶部高光 → 主体 → 底部），用于卡片上缘的柔和受光
+fn lin3(top_hi: Color, top: Color, bottom: Color, hi_stop: f32) -> Background {
+    Background::Gradient(
+        iced::Gradient::Linear(
+            iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
+                .add_stop(0.0, top_hi)
+                .add_stop(hi_stop.clamp(0.01, 0.5), top)
+                .add_stop(1.0, bottom),
+        ),
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BtnKind {
     Normal,
@@ -235,7 +256,9 @@ pub enum BtnKind {
 
 pub fn btn_style(pal: Pal, kind: BtnKind, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
     move |_theme, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        // 悬停：提亮背景 + 边框混入强调色；按下：在悬停基础上再压一档，阴影收紧
+        let hovered = matches!(status, button::Status::Hovered);
+        let pressed = matches!(status, button::Status::Pressed);
         let disabled = matches!(status, button::Status::Disabled);
         let radius = 10.0;
         let mut style = button::Style {
@@ -247,7 +270,9 @@ pub fn btn_style(pal: Pal, kind: BtnKind, active: bool) -> impl Fn(&Theme, butto
         match kind {
             BtnKind::Accent => {
                 let w = with_a(Color::WHITE, pal.text.a);
-                style.background = Some(if hovered {
+                style.background = Some(if pressed {
+                    lin(mix(pal.accent, pal.primary2, 0.45), mix(pal.primary2, pal.bg, 0.08))
+                } else if hovered {
                     lin(mix(pal.accent, w, 0.16), mix(pal.primary2, w, 0.08))
                 } else {
                     pal.accent_grad()
@@ -255,36 +280,49 @@ pub fn btn_style(pal: Pal, kind: BtnKind, active: bool) -> impl Fn(&Theme, butto
                 style.text_color = w;
                 style.border = Border { color: Color::TRANSPARENT, width: 0.0, radius: radius.into() };
                 style.shadow = Shadow {
-                    color: mix(Color::TRANSPARENT, pal.accent, if hovered { 0.42 } else { 0.28 }),
-                    offset: Vector::new(0.0, 3.0),
-                    blur_radius: if hovered { 14.0 } else { 10.0 },
+                    color: mix(Color::TRANSPARENT, pal.accent, if pressed { 0.20 } else if hovered { 0.42 } else { 0.28 }),
+                    offset: Vector::new(0.0, if pressed { 1.0 } else { 3.0 }),
+                    blur_radius: if pressed { 6.0 } else if hovered { 14.0 } else { 10.0 },
                 };
             }
-            BtnKind::Ok => {
-                style.background = Some(if hovered { mix(pal.panel, pal.ok, 0.30).into() } else { mix(pal.panel, pal.ok, 0.14).into() });
-                style.text_color = pal.ok;
-                style.border = Border { color: mix(pal.border, pal.ok, if hovered { 0.75 } else { 0.45 }), width: 1.0, radius: radius.into() };
-            }
-            BtnKind::Warn => {
-                style.background = Some(if hovered { mix(pal.panel, pal.warn, 0.28).into() } else { mix(pal.panel, pal.warn, 0.12).into() });
-                style.text_color = pal.warn;
-                style.border = Border { color: mix(pal.border, pal.warn, if hovered { 0.75 } else { 0.45 }), width: 1.0, radius: radius.into() };
-            }
-            BtnKind::Danger => {
-                style.background = Some(if hovered { mix(pal.panel, pal.danger, 0.30).into() } else { mix(pal.panel, pal.danger, 0.12).into() });
-                style.text_color = pal.danger;
-                style.border = Border { color: mix(pal.border, pal.danger, if hovered { 0.75 } else { 0.45 }), width: 1.0, radius: radius.into() };
+            BtnKind::Ok | BtnKind::Warn | BtnKind::Danger => {
+                // 语义色按钮共用同一套三档（常态 / 悬停 / 按下）明度阶梯
+                let (tone, base, hover, down) = match kind {
+                    BtnKind::Ok => (pal.ok, 0.14, 0.30, 0.42),
+                    BtnKind::Warn => (pal.warn, 0.12, 0.28, 0.40),
+                    _ => (pal.danger, 0.12, 0.30, 0.42),
+                };
+                let k = if pressed { down } else if hovered { hover } else { base };
+                let edge = if pressed { 0.92 } else if hovered { 0.75 } else { 0.45 };
+                style.background = Some(mix(pal.panel, tone, k).into());
+                style.text_color = tone;
+                style.border = Border { color: mix(pal.border, tone, edge), width: 1.0, radius: radius.into() };
             }
             BtnKind::Ghost | BtnKind::Normal => {
-                style.background = Some(if hovered { pal.panel_hi.into() } else { Color::TRANSPARENT.into() });
-                style.text_color = if hovered { pal.text } else { pal.sub };
-                style.border = Border { color: if hovered { pal.border_hi } else { pal.border }, width: 1.0, radius: radius.into() };
+                let (bg, border, fg) = if pressed {
+                    (mix(pal.panel_hi, pal.bg, 0.32), mix(pal.border, pal.accent, 0.55), pal.text)
+                } else if hovered {
+                    (pal.panel_hi, mix(pal.border_hi, pal.accent, 0.30), pal.text)
+                } else {
+                    (Color::TRANSPARENT, pal.border, pal.sub)
+                };
+                style.background = Some(bg.into());
+                style.text_color = fg;
+                style.border = Border { color: border, width: 1.0, radius: radius.into() };
             }
         }
         if active && matches!(kind, BtnKind::Normal | BtnKind::Ghost) {
-            style.background = Some(pal.accent_soft.into());
+            let bg = if pressed {
+                mix(pal.accent_soft, pal.accent, 0.16)
+            } else if hovered {
+                mix(pal.accent_soft, pal.accent, 0.09)
+            } else {
+                pal.accent_soft
+            };
+            let edge = if pressed { 0.80 } else if hovered { 0.68 } else { 0.55 };
+            style.background = Some(bg.into());
             style.text_color = pal.accent;
-            style.border = Border { color: mix(pal.border, pal.accent, 0.55), width: 1.0, radius: radius.into() };
+            style.border = Border { color: mix(pal.border, pal.accent, edge), width: 1.0, radius: radius.into() };
         }
         if disabled {
             style.text_color = pal.dim;
@@ -305,9 +343,9 @@ pub fn scroll_style(pal: Pal) -> impl Fn(&Theme, scrollable::Status) -> scrollab
                 border: Border { color: Color::TRANSPARENT, width: 0.0, radius: 0.0.into() },
                 scroller: scrollable::Scroller {
                     background: if hovered {
-                        mix(pal.panel_hi, pal.accent, 0.60).into()
+                        mix(pal.panel_hi, pal.accent, 0.72).into()
                     } else {
-                        mix(pal.panel_hi, pal.bg, 0.10).into()
+                        mix(pal.panel_hi, pal.text, 0.18).into()
                     },
                     border: Border { color: Color::TRANSPARENT, width: 0.0, radius: 4.0.into() },
                 },
@@ -333,7 +371,7 @@ pub fn scroll_style(pal: Pal) -> impl Fn(&Theme, scrollable::Status) -> scrollab
 
 pub fn card<'a>(pal: Pal, content: impl Into<El<'a>>) -> El<'a> {
     container(content)
-        .padding(20)
+        .padding(22)
         .width(Length::Fill)
         .style(move |_| pal.card_style())
         .into()
@@ -345,7 +383,7 @@ pub fn panel<'a>(pal: Pal, title: &'a str, content: impl Into<El<'a>>) -> El<'a>
         pal,
         iced::widget::column![
             section_title(pal, title, pal.accent),
-            gap(8.0),
+            gap(10.0),
             content.into(),
         ],
     )
@@ -368,24 +406,29 @@ fn semibold(_size: f32) -> iced::Font {
     fnt(iced::font::Weight::Semibold)
 }
 
-/// 小节标题：统一左侧强调竖条 + 半粗标题（全站同款式）
-pub fn section_title<'a>(pal: Pal, title: &'a str, _color: Color) -> El<'a> {
-    let bar = iced::widget::container(Space::new().width(Length::Fixed(3.0)).height(Length::Fixed(14.0))).style(
+/// 小节标题：统一左侧强调竖条 + 半粗标题（全站同款式；竖条沿用调用方传入的语义色并带极淡同色辉光）
+pub fn section_title<'a>(pal: Pal, title: &'a str, color: Color) -> El<'a> {
+    let bar = iced::widget::container(Space::new().width(Length::Fixed(3.0)).height(Length::Fixed(15.0))).style(
         move |_| container::Style {
-            background: Some(lin_h(pal.accent, pal.accent2)),
+            background: Some(lin_h(color, mix(color, pal.accent2, 0.55))),
             border: Border { color: Color::TRANSPARENT, width: 0.0, radius: 2.0.into() },
+            shadow: Shadow {
+                color: mix(Color::TRANSPARENT, color, 0.50),
+                offset: Vector::new(0.0, 0.0),
+                blur_radius: 6.0,
+            },
             ..Default::default()
         },
     );
-    iced::widget::row![bar, Space::new().width(Length::Fixed(8.0)), text(title.to_string()).size(13).color(pal.text).font(semibold(13.0))]
+    iced::widget::row![bar, Space::new().width(Length::Fixed(8.0)), text(title).size(13).color(pal.text).font(semibold(13.0))]
         .align_y(Alignment::Center)
         .into()
 }
 
 pub fn page_title<'a>(pal: Pal, title: &'a str, sub: &'a str) -> El<'a> {
     iced::widget::column![
-        text(title.to_string()).size(27).color(pal.text).font(bold(27.0)),
-        text(sub.to_string()).size(12).color(pal.sub),
+        text(title).size(27).color(pal.text).font(bold(27.0)),
+        text(sub).size(12).color(pal.sub),
     ]
     .spacing(6)
     .into()
@@ -402,13 +445,13 @@ pub fn status_chip<'a>(pal: Pal, label: &'a str, value: impl Into<String>, color
         iced::widget::row![
             dot(color, 6.0),
             Space::new().width(Length::Fixed(6.0)),
-            text(label.to_string()).size(10.5).color(pal.dim),
+            text(label).size(10.5).color(pal.dim),
             Space::new().width(Length::Fixed(6.0)),
             text(value).size(10.5).color(pal.text).font(fnt(iced::font::Weight::Semibold)),
         ]
         .align_y(Alignment::Center),
     )
-    .padding([5, 11])
+    .padding([5, 12])
     .style(move |_| container::Style {
         background: Some(mix(pal.panel_hi, pal.bg, 0.25).into()),
         border: Border { color: pal.border, width: 1.0, radius: 999.0.into() },
@@ -422,35 +465,48 @@ pub fn label<'a>(pal: Pal, s: impl Into<String>) -> El<'a> {
 }
 
 pub fn desc<'a>(pal: Pal, s: impl Into<String>) -> El<'a> {
+    // 1.55 行高：多行说明段落行距舒展，不一行贴一行
     text(s.into())
         .size(11)
         .color(pal.dim)
+        .line_height(1.55)
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         .into()
 }
 
 pub fn kv<'a>(pal: Pal, k: impl Into<String>, v: impl Into<String>) -> El<'a> {
-    iced::widget::row![
-        text(k.into()).size(12).color(pal.sub),
-        Space::new().width(Length::Fixed(12.0)),
-        text(v.into())
-            .size(12)
-            .color(pal.text)
-            .width(Length::Fill)
-            .align_x(Alignment::End)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-    ]
-    .align_y(Alignment::Center)
+    // 上下各 3px 行内留白 + 16px 键值间距：与所在列的 spacing 叠加后行距更舒展，长值换行也不贴键名
+    iced::widget::container(
+        iced::widget::row![
+            text(k.into()).size(12).color(pal.sub),
+            Space::new().width(Length::Fixed(16.0)),
+            text(v.into())
+                .size(12)
+                .color(pal.text)
+                .width(Length::Fill)
+                .align_x(Alignment::End)
+                .line_height(1.35)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        ]
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([3, 0])
     .into()
 }
 
 pub fn kv_colored<'a>(pal: Pal, k: impl Into<String>, v: impl Into<String>, color: Color) -> El<'a> {
-    iced::widget::row![
-        text(k.into()).size(12).color(pal.sub),
-        Space::new().width(Length::Fill),
-        text(v.into()).size(12).color(color),
-    ]
-    .align_y(Alignment::Center)
+    iced::widget::container(
+        iced::widget::row![
+            text(k.into()).size(12).color(pal.sub),
+            Space::new().width(Length::Fill),
+            text(v.into()).size(12).color(color),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([3, 0])
     .into()
 }
 
@@ -459,7 +515,7 @@ pub fn metric<'a>(pal: Pal, k: impl Into<String>, v: impl Into<String>, unit: &'
         text(k.into()).size(11).color(pal.dim),
         iced::widget::row![
             text(v.into()).size(22).color(pal.text).font(semibold(22.0)),
-            text(unit.to_string()).size(11).color(pal.dim),
+            text(unit).size(11).color(pal.dim),
         ]
         .align_y(Alignment::End)
         .spacing(3),
@@ -471,7 +527,7 @@ pub fn metric<'a>(pal: Pal, k: impl Into<String>, v: impl Into<String>, unit: &'
 pub fn big_metric<'a>(pal: Pal, v: String, unit: &'a str, color: Color) -> El<'a> {
     iced::widget::row![
         text(v).size(40).color(color),
-        text(unit.to_string()).size(13).color(pal.sub),
+        text(unit).size(13).color(pal.sub),
     ]
     .align_y(Alignment::End)
     .spacing(5)
@@ -569,10 +625,10 @@ pub fn btn_kind<'a>(
         container(text(label).size(12).color(fg).font(fnt(weight)))
             .center_x(Length::Shrink)
             .center_y(Length::Shrink)
-            .padding([1, 3]),
+            .padding([1, 4]),
     )
     .on_press(msg)
-    .padding([9, 15])
+    .padding([10, 17])
     .style(btn_style(pal, kind, active))
     .into()
 }
@@ -588,9 +644,9 @@ pub fn btn_fill<'a>(pal: Pal, label: impl Into<String>, msg: Msg, kind: BtnKind,
         _ if active => pal.accent,
         _ => pal.text,
     };
-    button(container(text(label).size(12).color(fg)).width(Length::Fill).padding([1, 3]))
+    button(container(text(label).size(12).color(fg)).width(Length::Fill).padding([1, 4]))
         .on_press(msg)
-        .padding([9, 14])
+        .padding([10, 15])
         .width(Length::Fill)
         .style(btn_style(pal, kind, active))
         .into()
@@ -609,35 +665,64 @@ pub fn btn_warn<'a>(pal: Pal, label: impl Into<String>, msg: Msg) -> El<'a> {
 }
 
 /// 选项胶囊：选中态为淡强调底色 + 强调描边（不使用大块渐变填充）
+/// 悬停：底色向强调色微混、描边提亮；按下：底色压暗、描边再收紧
 fn pill_style(pal: Pal, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style + 'static {
     move |_theme, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let hovered = matches!(status, button::Status::Hovered);
+        let pressed = matches!(status, button::Status::Pressed);
         if active {
+            let bg = if pal.dark {
+                let (a, b) = if pressed {
+                    (0.26, 0.16)
+                } else if hovered {
+                    (0.22, 0.12)
+                } else {
+                    (0.16, 0.09)
+                };
+                lin(mix(pal.panel_hi, pal.accent, a), mix(pal.panel_hi, pal.accent, b))
+            } else {
+                let (a, b) = if pressed {
+                    (0.15, 0.07)
+                } else if hovered {
+                    (0.12, 0.04)
+                } else {
+                    (0.06, 0.0)
+                };
+                lin(mix(pal.accent_soft, pal.accent, a), mix(pal.accent_soft, pal.accent, b))
+            };
+            let edge = if pressed { 0.80 } else if hovered { 0.72 } else { 0.62 };
             if pal.dark {
+                let glow = if pressed { 0.14 } else if hovered { 0.30 } else { 0.22 };
                 return button::Style {
-                    background: Some(lin(mix(pal.panel_hi, pal.accent, 0.16), mix(pal.panel_hi, pal.accent, 0.09))),
+                    background: Some(bg),
                     text_color: pal.text,
-                    border: Border { color: mix(pal.border, pal.accent, 0.62), width: 1.0, radius: 10.0.into() },
+                    border: Border { color: mix(pal.border, pal.accent, edge), width: 1.0, radius: 10.0.into() },
                     shadow: Shadow {
-                        color: mix(Color::TRANSPARENT, pal.accent, 0.22),
-                        offset: Vector::new(0.0, 2.0),
-                        blur_radius: 9.0,
+                        color: mix(Color::TRANSPARENT, pal.accent, glow),
+                        offset: Vector::new(0.0, if pressed { 1.0 } else { 2.0 }),
+                        blur_radius: if pressed { 5.0 } else { 9.0 },
                     },
                     ..Default::default()
                 };
             }
             return button::Style {
-                background: Some(lin(mix(pal.accent_soft, pal.accent, 0.06), pal.accent_soft)),
+                background: Some(bg),
                 text_color: pal.accent,
-                border: Border { color: mix(pal.border, pal.accent, 0.62), width: 1.0, radius: 10.0.into() },
+                border: Border { color: mix(pal.border, pal.accent, edge), width: 1.0, radius: 10.0.into() },
                 ..Default::default()
             };
         }
-        let bg = if hovered { mix(pal.panel_hi, pal.accent, 0.10) } else { pal.panel_hi };
+        let (bg, border, fg) = if pressed {
+            (mix(pal.panel_hi, pal.bg, 0.28), mix(pal.border, pal.accent, 0.55), pal.text)
+        } else if hovered {
+            (mix(pal.panel_hi, pal.accent, 0.10), mix(pal.border_hi, pal.accent, 0.32), pal.text)
+        } else {
+            (pal.panel_hi, pal.border, pal.sub)
+        };
         button::Style {
             background: Some(bg.into()),
-            text_color: if hovered { pal.text } else { pal.sub },
-            border: Border { color: if hovered { pal.border_hi } else { pal.border }, width: 1.0, radius: 10.0.into() },
+            text_color: fg,
+            border: Border { color: border, width: 1.0, radius: 10.0.into() },
             ..Default::default()
         }
     }
@@ -658,7 +743,7 @@ pub fn pill<'a>(pal: Pal, label: impl Into<String>, active: bool, msg: Msg) -> E
     button(
         container(text(label).size(12).color(pill_fg(pal, active)).font(fnt(weight)))
             .center_x(Length::Fill)
-            .padding([8, 12]),
+            .padding([9, 13]),
     )
     .on_press(msg)
     .padding(0)
@@ -677,7 +762,7 @@ pub fn pill_fixed<'a>(pal: Pal, label: impl Into<String>, active: bool, msg: Msg
             .padding([1, 3]),
     )
     .on_press(msg)
-    .padding([8, 14])
+    .padding([9, 16])
     .style(pill_style(pal, active))
     .into()
 }
@@ -694,14 +779,14 @@ pub fn icon_tile<'a>(pal: Pal, icon_idx: usize, label: impl Into<String>, active
     let content = container(
         iced::widget::column![
             icon_box,
-            gap(8.0),
+            gap(9.0),
             text(label).size(12).color(if active { pal.text } else { pal.sub }).font(fnt(if active { iced::font::Weight::Semibold } else { iced::font::Weight::Medium })),
         ]
         .align_x(Alignment::Center),
     )
     .width(Length::Fill)
     .center_x(Length::Fill)
-    .padding([16, 8]);
+    .padding([16, 10]);
     button(content)
         .on_press(msg)
         .padding(0)
@@ -739,7 +824,7 @@ pub fn toggle<'a>(pal: Pal, checked: bool, label: impl Into<String>, msg: Msg) -
     toggler(checked)
         .label(label.into())
         .text_size(12)
-        .spacing(9)
+        .spacing(10)
         .on_toggle(move |_| msg.clone())
         .style(move |_theme, status| {
             let hovered = matches!(status, toggler::Status::Hovered { .. });
@@ -770,6 +855,7 @@ pub fn check<'a>(pal: Pal, checked: bool, label: impl Into<String>, msg: Msg) ->
         .label(label.into())
         .text_size(12)
         .size(16)
+        .spacing(10)
         .on_toggle(move |_| msg.clone())
         .style(move |_theme, status| {
             let hovered = matches!(status, checkbox::Status::Hovered { .. });
@@ -842,14 +928,13 @@ pub fn slider_row<'a>(
     let idx = ((clamped - min) / step).min(((max - min + step - 1) / step).max(1));
     let lo = 0_i32;
     let hi = ((max - min + step - 1) / step).max(1);
-    let unit = unit.to_string();
     iced::widget::row![
         text(label.into()).size(12).color(pal.sub).width(Length::Fixed(140.0)).wrapping(iced::widget::text::Wrapping::WordOrGlyph),
         slider(lo..=hi, idx, move |v| on((min + v * step).min(max))).step(1).style(style_slider(pal)).width(Length::Fill),
         text(format!("{:>6} {unit}", clamped)).size(12).color(pal.text).width(Length::Fixed(86.0)),
     ]
     .align_y(Alignment::Center)
-    .spacing(10)
+    .spacing(12)
     .into()
 }
 
@@ -874,7 +959,7 @@ pub fn slider_row_fmt<'a>(
         text(fmt(clamped)).size(12).color(pal.text).width(Length::Fixed(92.0)),
     ]
     .align_y(Alignment::Center)
-    .spacing(10)
+    .spacing(12)
     .into()
 }
 
@@ -932,7 +1017,7 @@ pub fn pick<'a>(
 /// 状态小标签
 pub fn badge<'a>(pal: Pal, txt: impl Into<String>, color: Color) -> El<'a> {
     container(text(txt.into()).size(10.5).color(color).font(fnt(iced::font::Weight::Semibold)))
-        .padding([3, 10])
+        .padding([4, 11])
         .style(move |_| container::Style {
             background: Some(mix(pal.panel, color, 0.15).into()),
             border: Border { color: mix(pal.border, color, 0.45), width: 1.0, radius: 999.0.into() },
@@ -1016,7 +1101,8 @@ pub fn pick_v<'a>(
     pick_list(options, sel, move |o: Opt| on(o.value))
         .text_size(12)
         .padding([8, 10])
-        .width(Length::Fixed(180.0))
+        // 170：保证 1120 最小窗宽、236 侧栏、卡片 padding 22 下「两个下拉 + 10px 间隔」= 350px 不超出卡片内宽(~360)
+        .width(Length::Fixed(170.0))
         .style(move |_theme, _status| pick_list::Style {
             text_color: pal.text,
             placeholder_color: pal.dim,
@@ -1066,9 +1152,7 @@ pub fn fmt_dur_ms(ms: i64) -> String {
 
 /// 供页面使用：标准滚动容器
 pub fn scroll_page<'a>(pal: Pal, items: Vec<El<'a>>, spacing: f32) -> El<'a> {
-    let mut c: iced::widget::Column<'a, Msg> = iced::widget::Column::new().padding([24, 28]).spacing(spacing + 2.0);
-    for it in items {
-        c = c.push(it);
-    }
+    // with_children 按 items.len() 预分配，避免逐个 push 触发扩容
+    let c: iced::widget::Column<'a, Msg> = iced::widget::Column::with_children(items).padding([26, 30]).spacing(spacing + 4.0);
     scrollable(c).height(Length::Fill).style(scroll_style(pal)).into()
 }

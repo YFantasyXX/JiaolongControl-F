@@ -344,11 +344,13 @@ fn diag_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let mut col: Vec<El<'a>> = vec![row![
         section_title(pal, "一键诊断报告", pal.accent),
         Space::new().width(Length::Fill),
+        btn_kind(pal, "复制报告", Msg::DiagCopy, BtnKind::Ghost, true),
+        Space::new().width(6),
         btn(pal, "运行诊断", Msg::Act(Act::RunDiag)),
     ]
     .align_y(Alignment::Center)
     .into()];
-    col.push(desc(pal, "检查管理员权限、驱动、PawnIO、THRM 连接和温度/转速读取，生成脱敏报告（不含用户名/序列号）。").into());
+    col.push(desc(pal, "检查管理员权限、驱动、PawnIO、THRM 连接和温度/转速读取，生成脱敏报告（不含用户名/序列号）。结果可一键复制到剪贴板发给开发者。").into());
     if let Some(checks) = app.diag.get("Checks").and_then(Value::as_array) {
         for c in checks {
             let ok = c.get("Ok").and_then(Value::as_bool).unwrap_or(true);
@@ -369,6 +371,131 @@ fn diag_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
             col.push(desc(pal, format!("报告已保存：{report}")).into());
         }
     }
+    card(pal, column(col).spacing(6).width(Length::Fill))
+}
+
+fn ec_scan_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
+    let mut col: Vec<El<'a>> = vec![row![
+        section_title(pal, "EC 只读扫描", pal.warn),
+        Space::new().width(Length::Fill),
+        btn(pal, "扫描 EC（只读）", Msg::Act(Act::EcScan)),
+    ]
+    .align_y(Alignment::Center)
+    .into()];
+    col.push(desc(pal, "只读扫描 EC RAM 0x8410–0x841F（固件版本 / 保留 / TSR1–TSR9），并宽扫 0x8000–0x85FF 与 0xC800–0xC8FF 的非零寄存器（约 4–10 秒，含风扇控制区；期间风扇控制会短暂排队），同时探测三种 EC 方法：CPUThermometer(22)、MaxFanSpeed(21)、RgbKeyboardStatus(10)。不写任何寄存器。").into());
+    let scan = &app.ec_scan;
+    if !scan.is_object() {
+        col.push(desc(pal, "点击右上角「扫描 EC」开始；结果会列出每个地址的读数与含义，用于发现未文档化的温度通道。").into());
+        return card(pal, column(col).spacing(6).width(Length::Fill));
+    }
+    let ready = scan.get("EcReady").and_then(Value::as_bool).unwrap_or(false);
+    if !ready {
+        let err = scan.get("EcError").and_then(Value::as_str).unwrap_or("");
+        col.push(kv_colored(pal, "EC 访问", if err.is_empty() { "失败".to_string() } else { err.to_string() }, pal.danger));
+    }
+    if let Some(block) = scan.get("Block").and_then(Value::as_array) {
+        for b in block {
+            let addr = b.get("AddrHex").and_then(Value::as_str).unwrap_or("");
+            let val = b.get("Value").and_then(Value::as_i64);
+            let role = b.get("Role").and_then(Value::as_str).unwrap_or("");
+            let cand = b.get("Candidate").and_then(Value::as_bool).unwrap_or(false);
+            let val_txt = match val {
+                Some(v) => format!("{v} (0x{:02X})", v & 0xFF),
+                None => "读取失败".to_string(),
+            };
+            let mut r = row![
+                text(addr.to_string()).size(11).color(pal.sub).width(Length::Fixed(58.0)),
+                text(val_txt).size(11).color(if cand { pal.ok } else { pal.text }).width(Length::Fixed(96.0)),
+                text(role.to_string()).size(11).color(pal.dim),
+            ]
+            .align_y(Alignment::Center);
+            if cand {
+                r = r.push(Space::new().width(6));
+                r = r.push(text("→ 疑似温度".to_string()).size(11).color(pal.ok));
+            }
+            col.push(r.into());
+        }
+    }
+    // 宽扫非零寄存器：新 daemon 才返回 Wide 字段；旧 daemon 无此字段则整段跳过
+    if let Some(wide) = scan.get("Wide").and_then(Value::as_array) {
+        let n = wide.len();
+        if n == 0 {
+            col.push(desc(pal, "宽扫未发现非零寄存器。").into());
+        } else {
+            col.push(
+                desc(
+                    pal,
+                    format!("宽扫非零寄存器（{n} 项；0xC8xx 属风扇控制区，可能是 PWM 占空比 / 目标转速）"),
+                )
+                .into(),
+            );
+            let shown = n.min(160);
+            // 每格等宽填充（4 列自适应卡片宽度）；末排不足 4 项时用空占位补齐，保证列对齐
+            let cell = |w: Option<&Value>| -> El<'a> {
+                match w {
+                    Some(w) => {
+                        let addr = w.get("AddrHex").and_then(Value::as_str).unwrap_or("");
+                        let val = w.get("Value").and_then(Value::as_i64).unwrap_or(0);
+                        text(format!("{addr}={val}")).size(11).color(pal.sub).width(Length::Fill).into()
+                    }
+                    None => Space::new().width(Length::Fill).into(),
+                }
+            };
+            for chunk in wide[..shown].chunks(4) {
+                col.push(
+                    row![
+                        cell(chunk.first()),
+                        cell(chunk.get(1)),
+                        cell(chunk.get(2)),
+                        cell(chunk.get(3)),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .into(),
+                );
+            }
+            if n > shown {
+                col.push(
+                    desc(pal, format!("…另有 {} 项未显示（可在 jlcctl ec-scan 查看全部）", n - shown)).into(),
+                );
+            }
+        }
+    }
+    let probe = |key: &str, err_key: &str, unit: &str| -> Option<String> {
+        match scan.get(key).and_then(Value::as_i64) {
+            Some(v) => Some(format!("{v}{unit}")),
+            None => scan
+                .get(err_key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|e| format!("失败：{e}")),
+        }
+    };
+    col.push(
+        desc(
+            pal,
+            format!(
+                "EC 方法探测 · CPUThermometer(22)={} · TSR2/3/4/5={}/{}/{}/{} · TSR6/7/8/9={}/{}/{}/{} · MaxFanSpeed(21)={} · RgbKeyboardStatus(10)={} · SystemPerMode(8)={} · 风扇 CPU/GPU={}/{} RPM",
+                probe("CpuThermometer", "CpuThermometerError", "°C").unwrap_or_else(|| "—".to_string()),
+                scan.get("Tsr2").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("Tsr3").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("Tsr4").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("Tsr5").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("Tsr6").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("Tsr7").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("Tsr8").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("Tsr9").and_then(Value::as_i64).unwrap_or(-1),
+                scan.get("MaxFanSpeedRaw").and_then(Value::as_str).filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("失败：{}", scan.get("MaxFanSpeedError").and_then(Value::as_str).unwrap_or(""))),
+                probe("KeyboardStatus", "KeyboardStatusError", "").unwrap_or_else(|| "—".to_string()),
+                probe("SystemPerMode", "", "").unwrap_or_else(|| "—".to_string()),
+                scan.get("FanCpuRpm").and_then(Value::as_i64).unwrap_or(0),
+                scan.get("FanGpuRpm").and_then(Value::as_i64).unwrap_or(0),
+            ),
+        )
+        .into(),
+    );
     card(pal, column(col).spacing(6).width(Length::Fill))
 }
 
@@ -528,7 +655,7 @@ pub fn view<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let items: Vec<El<'a>> = vec![
         page_title(pal, "系统设置", "管理 JiaoLongControl 的全局参数、自启动行为及显示偏好。"),
         cols2(
-            vec![theme_card(app, pal), policy_cards(app, pal), diag_card(app, pal)],
+            vec![theme_card(app, pal), policy_cards(app, pal), diag_card(app, pal), ec_scan_card(app, pal)],
             vec![autostart_card(app, pal), thrm_card(app, pal), backup_card(app, pal), update_card(app, pal), pawnio_card(pal)],
         ),
         powerlink_card(app, pal),

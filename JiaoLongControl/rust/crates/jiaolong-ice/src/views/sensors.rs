@@ -168,6 +168,8 @@ fn detail_cards<'a>(app: &'a App, pal: Pal) -> El<'a> {
             kv(pal, "CCD1 / CCD2", if s.ccd1 > 0.0 || s.ccd2 > 0.0 { format!("{} / {}", f(s.ccd1), f(s.ccd2)) } else { "—".to_string() }),
             kv(pal, "最高核心温度", if s.cpu_max_core_temp > 0.0 { format!("{:.0} °C", s.cpu_max_core_temp) } else { "—".to_string() }),
             kv(pal, "EC TSR6/7/8/9", format!("{} / {} / {} / {}", f(s.ec_tsr[0]), f(s.ec_tsr[1]), f(s.ec_tsr[2]), f(s.ec_tsr[3]))),
+            kv(pal, "EC TSR2/3/4/5（低段）", format!("{} / {} / {} / {}", f(s.ec_tsr_aux[0]), f(s.ec_tsr_aux[1]), f(s.ec_tsr_aux[2]), f(s.ec_tsr_aux[3]))),
+            kv(pal, "EC 温度计 (方法 22 · TSR6 失效时备用)", f(s.ec_cpu_thermometer)),
             kv(pal, "VRM VDD / SOC / MISC", format!("{} / {} / {}", f(s.vrm_vdd), f(s.vrm_soc), f(s.vrm_misc))),
             kv(pal, "VRM 表版本", if s.vrm_table_version.is_empty() { "—".to_string() } else { s.vrm_table_version.clone() }),
             kv(

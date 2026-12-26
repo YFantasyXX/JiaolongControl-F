@@ -1,6 +1,6 @@
 //! 图形处理器页：实时监控、显卡信息、输出模式、常规频率范围锁定、高级超频（V/F 偏移）。
 
-use iced::widget::{Space, column, row};
+use iced::widget::{Space, column, row, text};
 use iced::{Alignment, Length};
 use serde_json::json;
 
@@ -157,6 +157,13 @@ fn advanced_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     } else {
         "—".to_string()
     };
+    // 应用后 45 秒回读驱动偏移的校验状态：Some(true)=驱动保持偏移，Some(false)=不一致已回滚
+    let (verify_txt, verify_col) = match app.gpu_verified {
+        Some(true) => ("已验证 · 驱动保持偏移", pal.ok),
+        Some(false) => ("验证失败", pal.danger),
+        None if a.core_off == 0 && a.mem_off == 0 => ("默认偏移 · 未应用", pal.dim),
+        None => ("应用后 45 秒自动校验", pal.dim),
+    };
     let mut col: Vec<El<'a>> = vec![
         section_title(pal, "高级超频（V/F 频率偏移）", pal.accent2),
         row![
@@ -171,9 +178,44 @@ fn advanced_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
         .align_y(Alignment::Center)
         .into(),
         kv(pal, "当前偏移", format!("核心 {} MHz · 显存 {} MHz", J::iv(st, "CoreOffsetMhz"), J::iv(st, "MemoryOffsetMhz"))),
+        row![
+            text("验证状态").size(12).color(pal.sub),
+            Space::new().width(Length::Fill),
+            badge(pal, verify_txt, verify_col),
+        ]
+        .align_y(Alignment::Center)
+        .into(),
         kv(pal, "显存基准频率", format!("{} MHz", J::iv(st, "BaseMemoryClockMhz"))),
         kv(pal, "工作点", op_txt),
         kv(pal, "NVML 最大 SM 频率", format!("{} MHz", J::iv(st, "NvmlMaxSmClockMhz"))),
+        row![
+            text("预设").size(11).color(pal.dim),
+            Space::new().width(Length::Fixed(8.0)),
+            column![
+                row![
+                    pill(pal, "省电 -100/-200", a.core_off == -100 && a.mem_off == -200, Msg::GpuPreset(-100, -200)),
+                    Space::new().width(Length::Fixed(6.0)),
+                    pill(pal, "默认 0/0", a.core_off == 0 && a.mem_off == 0, Msg::GpuPreset(0, 0)),
+                ]
+                .width(Length::Fill),
+                row![
+                    pill(pal, "轻度 +50/+100", a.core_off == 50 && a.mem_off == 100, Msg::GpuPreset(50, 100)),
+                    Space::new().width(Length::Fixed(6.0)),
+                    pill(pal, "均衡 +100/+200", a.core_off == 100 && a.mem_off == 200, Msg::GpuPreset(100, 200)),
+                ]
+                .width(Length::Fill),
+                row![
+                    pill(pal, "激进 +150/+300", a.core_off == 150 && a.mem_off == 300, Msg::GpuPreset(150, 300)),
+                    Space::new().width(Length::Fixed(6.0)),
+                    Space::new().width(Length::Fill),
+                ]
+                .width(Length::Fill),
+            ]
+            .spacing(6)
+            .width(Length::Fill),
+        ]
+        .align_y(Alignment::Center)
+        .into(),
         slider_row(pal, "核心偏移", cmin, cmax, a.core_off, 5, "MHz", |v| Msg::GpuAdv(0, v)).into(),
         slider_row(pal, "显存偏移", mmin, mmax, a.mem_off, 10, "MHz", |v| Msg::GpuAdv(1, v)).into(),
         gap(4.0),
@@ -184,7 +226,7 @@ fn advanced_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
         ]
         .align_y(Alignment::Center)
         .into(),
-        desc(pal, "高级超频只修改核心/显存频率偏移，不影响常规范围锁定；如与范围锁定同时使用，以最后应用的设置为准。"),
+        desc(pal, "高级超频只修改核心/显存频率偏移，不影响常规范围锁定；如与范围锁定同时使用，以最后应用的设置为准。应用后 45 秒自动回读驱动偏移做校验，若驱动未保持该偏移会自动回滚默认并提示。预设只是起点，可按需微调后再应用。"),
     ];
     if !supported {
         col.push(desc(pal, "驱动可能已桩化 V/F 曲线接口，偏移应用可能失败。").into());

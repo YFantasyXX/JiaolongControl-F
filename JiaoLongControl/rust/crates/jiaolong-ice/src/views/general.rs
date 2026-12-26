@@ -122,6 +122,38 @@ fn device_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     )
 }
 
+fn display_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
+    let cur = app.ui_scale;
+    let is = |v: f32| (cur - v).abs() < 0.005;
+    card(
+        pal,
+        column![
+            row![
+                section_title(pal, "界面缩放", pal.accent),
+                Space::new().width(Length::Fill),
+                badge(pal, format!("当前 {:.0}%", cur * 100.0), pal.accent),
+            ]
+            .align_y(Alignment::Center),
+            row![
+                pill(pal, "100%", is(1.0), Msg::Cfg("App.UiScale".to_string(), json!(1.0))),
+                Space::new().width(6),
+                pill(pal, "110%", is(1.1), Msg::Cfg("App.UiScale".to_string(), json!(1.1))),
+                Space::new().width(6),
+                pill(pal, "125%", is(1.25), Msg::Cfg("App.UiScale".to_string(), json!(1.25))),
+                Space::new().width(6),
+                pill(pal, "150%", is(1.5), Msg::Cfg("App.UiScale".to_string(), json!(1.5))),
+            ]
+            .align_y(Alignment::Center),
+            desc(
+                pal,
+                "等比缩放全部文字与控件（iced scale factor），立即生效并写入配置 App.UiScale；高 DPI 小屏可调大，觉得界面太挤可调回 100%。",
+            ),
+        ]
+        .spacing(8)
+        .width(Length::Fill),
+    )
+}
+
 fn glossary_card<'a>(pal: Pal) -> El<'a> {
     card(
         pal,
@@ -143,7 +175,7 @@ pub fn view<'a>(app: &'a App, pal: Pal) -> El<'a> {
         page_title(pal, "常规设置", "设备快捷控制与常用开关"),
         cols2(
             vec![nav_card(app, pal), glossary_card(pal)],
-            vec![locks_card(app, pal), device_card(app, pal)],
+            vec![locks_card(app, pal), device_card(app, pal), display_card(app, pal)],
         ),
     ];
     scroll_col(pal, items, 14.0)

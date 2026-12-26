@@ -20,6 +20,8 @@ pub const TSR6: u16 = 0x841C;
 pub const TSR7: u16 = 0x841D;
 pub const TSR8: u16 = 0x841E;
 pub const TSR9: u16 = 0x841F;
+/// 低段 TSR 起始地址（0x8418..0x841B，推断为 TSR2..TSR5；0x8417=TSR1 本机为 0）
+pub const TSR_AUX_BASE: u16 = 0x8418;
 
 /// EC RAM 风扇寄存器（对齐现版 ECMemoryTable）
 const FAN1_RPM_SET: u16 = 0xC83C;
@@ -316,6 +318,72 @@ impl Ec {
         v
     }
 
+    /// 只读扫描 0x8410..=0x841F 整块（固件版本 0x8410..13 → 未文档化 0x8414..1B → TSR6..9 0x841C..1F）。
+    /// 纯只读（白名单内 0x92 KBC 读），不写任何寄存器；用于「EC 只读扫描」诊断与发现未文档化温度通道。
+    /// 返回每个地址的 (addr, 读数)；单地址失败为 None（不中断整块扫描）。
+    pub fn scan_temps_block(&self) -> Vec<(u16, Option<u8>)> {
+        (0x8410u16..=0x841F)
+            .map(|a| (a, self.kbc_read(a).ok()))
+            .collect()
+    }
+
+    /// 宽范围只读扫描：0x8000..=0x85FF（EC 主 RAM 区）+ 0xC800..=0xC8FF（风扇控制区）。
+    /// 返回仅非零项 (addr, 值)，单地址失败跳过；用于发现风扇 PWM / 目标转速等未文档化寄存器。
+    /// 连续失败达到阈值（例如 EC 通道异常/整段不可读）时提前结束，避免长时间阻塞；全程只读。
+    pub fn scan_wide(&self) -> Vec<(u16, u8)> {
+        const MAX_CONSECUTIVE_FAILS: u32 = 6;
+        let mut out = Vec::new();
+        let mut fails: u32 = 0;
+        for addr in (0x8000u16..=0x85FF).chain(0xC800u16..=0xC8FF) {
+            match self.kbc_read(addr) {
+                Ok(v) => {
+                    fails = 0;
+                    if v != 0 {
+                        out.push((addr, v));
+                    }
+                }
+                Err(e) => {
+                    // 端口超时 / 控制器不可用（0xFF）属致命错误：继续扫只会连续超时，直接中止
+                    if e.contains("超时") || e.contains("0xFF") {
+                        break;
+                    }
+                    fails += 1;
+                    if fails >= MAX_CONSECUTIVE_FAILS {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// 低段 TSR 0x8418..0x841B（布局上位于 TSR6..9 之前，按 0x8417=TSR1 推断为 TSR2..TSR5）。
+    /// v86 扫描实测本机 0x8417=0、0x8418..0x841B=45/32/31/31 四路有效温度；读不到为 -1，缓存 1.2s。
+    pub fn tsr_aux_temps(&self) -> (i32, i32, i32, i32) {
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+        static CACHE: OnceLock<Mutex<Option<(Instant, (i32, i32, i32, i32))>>> = OnceLock::new();
+        let lock = CACHE.get_or_init(|| Mutex::new(None));
+        {
+            let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, v)) = *g {
+                if at.elapsed() < Duration::from_millis(1200) {
+                    return v;
+                }
+            }
+        }
+        let read = |addr: u16| -> i32 { self.kbc_read(addr).map(|v| v as i32).unwrap_or(-1) };
+        let v = (
+            read(TSR_AUX_BASE),
+            read(TSR_AUX_BASE + 1),
+            read(TSR_AUX_BASE + 2),
+            read(TSR_AUX_BASE + 3),
+        );
+        let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *g = Some((Instant::now(), v));
+        v
+    }
+
     /// 绕过快照缓存直接读 TSR6（测试/预热用）
     pub fn tsr6_raw(&self) -> i32 {
         self.kbc_read(TSR6).map(|v| v as i32).unwrap_or(-1)
@@ -413,6 +481,9 @@ fn is_allowed_read(addr: u16) -> bool {
             | 0x847C
             | 0x83C1
             | 0x8410..=0x841F
+            // 宽范围只读白名单（仅 kbc_read 放行；写白名单 is_allowed_write 不受影响）
+            | 0x8000..=0x85FF
+            | 0xC800..=0xC8FF
     )
 }
 
