@@ -3,6 +3,7 @@
 //! 只做硬件访问与快照/控制逻辑，不依赖 C# 运行时；Windows 专用。
 //! 与现版 C# 实现保持数值口径一致（见各模块注释与 FORK-NOTES）。
 
+pub mod acpi;
 pub mod autofan;
 pub mod battery;
 pub mod control;

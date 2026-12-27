@@ -496,6 +496,19 @@ fn ec_scan_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
         )
         .into(),
     );
+    if let (Some(c), Some(f), Some(t)) = (
+        scan.get("PowerLimitCspl").and_then(Value::as_i64),
+        scan.get("PowerLimitFppt").and_then(Value::as_i64),
+        scan.get("PowerLimitCtcl").and_then(Value::as_i64),
+    ) {
+        col.push(
+            desc(
+                pal,
+                format!("EC 功耗/温度上限：持续功耗 CSPL {c} W · 短时功耗 FPPT {f} W · 临界温度 CTCL {t} ℃（寄存器 0x84F6–0x84F8，仅展示不改写）"),
+            )
+            .into(),
+        );
+    }
     card(pal, column(col).spacing(6).width(Length::Fill))
 }
 
@@ -651,6 +664,24 @@ fn about_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     )
 }
 
+fn uninstall_card<'a>(pal: Pal) -> El<'a> {
+    card(
+        pal,
+        column![
+            section_title(pal, "卸载软件", pal.danger),
+            row![
+                desc(pal, "移除 JiaoLong Control 主程序、内核驱动服务与快捷方式（安装目录 config 下的配置与自适应学习数据会保留）。"),
+                Space::new().width(Length::Fill),
+                btn_danger(pal, "卸载 JiaoLong Control", Msg::ModalOpen(Modal::Confirm(ConfirmKind::Uninstall))),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(10),
+        ]
+        .spacing(9)
+        .width(Length::Fill),
+    )
+}
+
 pub fn view<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let items: Vec<El<'a>> = vec![
         page_title(pal, "系统设置", "管理 JiaoLongControl 的全局参数、自启动行为及显示偏好。"),
@@ -660,6 +691,7 @@ pub fn view<'a>(app: &'a App, pal: Pal) -> El<'a> {
         ),
         powerlink_card(app, pal),
         about_card(app, pal),
+        uninstall_card(pal),
     ];
     scroll_col(pal, items, 14.0)
 }

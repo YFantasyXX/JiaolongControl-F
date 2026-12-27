@@ -862,3 +862,93 @@ JiaoLongControl.exe（单文件，4.8 MB）
 - 修复：改为 `WizardStyle=modern dynamic`（Inno Setup 6.6+：自动按 Windows 系统浅色/深色切换向导外观，主图标/小图/文字色随之适配）；向导图背景色拆分为 `WizardImageBackColor=$00F7F1EE`（浅色，匹配主程序浅色背景 #eef1f7）与 `WizardImageBackColorDynamicDark=$000F0806`（深色，原深蓝黑 #070a12）。左侧品牌竖幅（24 位 BMP）两种主题通用，右上角标（32 位带 alpha）随页眉底色自适应。
 - 仅安装向导外观变化，程序本体功能与 v10.21.16.88 一致（版本号同步升到 10.21.16.89）。
 - **产物**：`dist/JiaoLongControl-v10.21.16.89_{full,update}.zip`、`dist/JiaoLongControl-v10.21.16.89_Setup.exe`、`SHA256SUMS-v10.21.16.89.txt`。
+
+---
+
+## v10.21.16.90 更新（风扇曲线提示框/标签跟随主题）
+
+- 问题：曲线悬停读数提示框（温度 / 基础曲线 / 学习曲线 / 学习修正）与拖拽数值气泡写死深底色 + 白字（`0x11,0x13,0x19` / `0x0b,0x0e,0x1a`），浅色主题下显示为突兀黑框；运行点胶囊标签在深色主题为亮青底白字，对比度偏低。
+- 修复（`jiaolong-ice/src/curve.rs`）：
+  - 悬停提示框改为 `pal.panel`（97% 不透明）底 + 主题边框 + 柔和投影；标题 `pal.text`、标签 `pal.dim`；基础曲线值浅色用 `pal.text` / 深色用 `#d8deea`；学习曲线橙色按底色微调（深色提亮 30% 白、浅色混 35% 深字色保证白底可读）；学习修正正负色改用 `pal.danger` / `pal.ok`。
+  - 拖拽节点数值气泡同样改为 `pal.panel` 底 + 曲线色描边 + `pal.text` 字。
+  - 运行点胶囊改为 `pal.panel` 底 + `live_color` 描边 + `pal.text` 字，深浅主题均清晰。
+- 验证：实机分别截取浅色（白底深字带投影）与深色（深底浅字）悬停提示框确认；release 主程序 11,281,408 B（requireAdministrator / 10.21.16.90）。
+- 产物：`dist/JiaoLongControl-v10.21.16.90_{full,update}.zip`（5,619,139 B，SHA256 `9D3D232D…034637`）、`Setup.exe`（6,776,331 B，SHA256 `4FEE16C2…AE16EC`）、`SHA256SUMS-v10.21.16.90.txt`。。
+
+---
+
+## v10.21.16.91 更新（托盘右键未响应根治 + GPU 风扇占空比修复 + NVML 风扇 RPM ABI 修正）
+
+- **托盘右键未响应（开机时尤其明显）**
+  - 根因：托盘窗口消息线程（`jlc-tray`）上同步执行硬件/RPC 调用 —— `show_tray_menu` 在 `TrackPopupMenu` 之前同步调 `Sensor.GetSnapshot`（缓存过期时会现场执行完整硬件采集并抢 `SNAP_BUILD` 锁，冷启动耗时可达数秒）、`PerformanceMode.Get`（WMI 固件方法）、`ConfigCtrl.GetConfig`；而 v88 新增的托盘 2 秒定时器 `update_tray_tip` 同样在该线程同步调 `Sensor.GetSnapshot`，且在 `TrackPopupMenu` 模态循环内定时器照常派发 → 菜单弹出后被定时器卡住 → Windows 弹「JiaoLongControl.exe 未响应」（与截图现象一致：菜单已开但灰住）。
+  - 修复（`jiaolong-ice/src/host.rs`）：
+    - 新增 `TrayCache`（快照 / 性能模式 / 配置缓存），后台工作线程 `fetch_tray_cache_now` 负责全部 RPC 拉取（不持锁做 I/O），完成后 `PostMessageW(WM_APP_TRAY_CACHE)` 通知刷新。
+    - 托盘线程一律只用 `try_lock` 读缓存，**零同步 RPC**：右键立即用缓存数据弹菜单（未命中显示 `--`/`加载中`），`WM_TIMER` 只在窗口可见或光标在托盘区域时触发后台节流刷新（≥1.5s 间隔，单飞去重）并刷新提示，保持「隐藏到托盘零唤醒」。
+    - 菜单动作全部移出托盘线程：切换风扇方案（按菜单 ID 映射原始名称，后台读最新 config 再 SetConfig，完成即刷新缓存）、退出清理、打开开源地址均走后台线程；`TrackPopupMenu` 后补 `WM_NULL`（MSDN 推荐）。
+    - `main_window()` 缓存主窗口句柄并用 `IsWindow` 校验，避免托盘每次定时器 `EnumWindows` + `GetWindowTextW`（跨线程 SendMessage）潜在阻塞。
+- **GPU 风扇百分比 `-- %` 修复**
+  - 实测本机：`nvmlDeviceGetFanSpeed` 返回 `Not Supported (3)`，`nvmlDeviceGetNumFans = 0`，NVAPI `NvAPI_GPU_GetCoolerSettings` 返回 `NVAPI_NOT_SUPPORTED (-104)` —— 该笔记本 GPU 风扇完全由 EC 主板固件控制，显卡驱动 NVML/NVAPI 均不暴露风扇占空比。
+  - 参考原厂口径（同方/宝龙达 EC `0xC83C`/`0xC83D` 家族，40 系满转 6000 RPM）：原厂控制台风扇百分比 = `round(RPM / 60)`（实测样本 1965 RPM → 33%）。
+  - `snapshot.rs`：`fan_percent` 优先级改为 NVML 百分比（`nvmlDeviceGetFanSpeed` → `nvmlDeviceGetFanSpeed_v2`，仅在 `GetNumFans > 0` 时探测）→ EC 实测 GPU RPM ÷ 60（`gpu_fan_percent_from_rpm`，0..6800 RPM 有效域内）→ NVAPI CoolerSettings 兜底。有 EC RPM 时即可给出与官方控制台一致的 GPU 风扇百分比（如 2829 RPM → 47%）。
+  - `fan.rs`：GPU 占空比显示改用 `pct_s()`（无效时显示 `--` 而不是 `-1%`）。
+- **顺手修 `nvmlDeviceGetFanSpeedRPM` ABI bug**：NVML 该函数参数是 `nvmlFanSpeedInfo_t { version, fan, speed }`（12 字节，`version = size | (1<<24)` = `0x0100000C`），旧代码只传 4 字节 `u32`（首字段被当版本号校验失败，且存在潜在越界写隐患）。已改为 12 字节结构体并仅在 `GetNumFans > 0` 时调用。
+- **测试**：`cargo test -p jlc-hw --lib` 18 passed / 1 ignored（新增 RPM→百分比单测）；测试版托盘实测：右键菜单 **33 ms** 弹出，菜单保持打开 7s（跨越 3 次以上 2s 定时器与后台刷新）**0 个未响应对话框**、主窗口消息响应 0ms、ESC 正常关闭。正式版主程序 11,295,744 B（requireAdministrator / 10.21.16.91）。
+- **产物**：`dist/JiaoLongControl-v10.21.16.91_{full,update}.zip`、`dist/JiaoLongControl-v10.21.16.91_Setup.exe`、`SHA256SUMS-v10.21.16.91.txt`。
+
+---
+
+## v10.21.16.93 更新（EC 读取走 ACPI 内存窗口直读）
+
+- **ACPI 核查结论**（本机 DSDT `\_SB.PCI0.LPC0.H_EC`）：`OperationRegion (ECF2, SystemMemory, 0xFE800400, 0xFF)`，字段表 `TSR1..TSR9` 位于偏移 `0x17..0x1F`（即 EC `0x8417..0x841F`）；即 EC RAM 页 `0x8400..0x84FE`（255 字节）映射在物理内存 `0xFE800400`。
+- **实现**：
+  - 新增 `jlc-hw/src/acpi.rs`：启动时通过 `GetSystemFirmwareTable('ACPI','DSDT')` 读取 DSDT，解析 `SystemMemory` OperationRegion 及其 Field 表（按 `TSR1` 字段位偏移反推 `ec_base`，本机 0x8400），失败返回 None。
+  - `ec.rs`：`Ec::open` 成功后用 Blding64 DLL 的 `MapPhysToLin`（40 字节请求结构 `{size, phys_addr, handle, mapped_base, section}`）/`UnmapPhysicalMemory` 映射该窗口（`EcMem`）；`kbc_read` 命中窗口内地址时 `read_volatile` 直读，其余地址（0x8000..0x83FF、0x8500..0x85FF、0xC800..0xC8FF、0xC83C 等）保持 KBC 端口路径；所有写操作（0xC83C/0xC83D/0xB20）仍走端口，逻辑不变；`Drop` 时解除映射。映射/解析失败自动回退纯 KBC，不影响原有功能。
+  - `jlcctl ec-scan` 首行输出当前读取通道（内存窗口基址/长度）便于诊断。
+- **验证**：`cargo test --release -p jlc-hw --lib` 21 passed / 2 ignored；实机忽略测试 `probe_ec_memory_window` 验证 `acpi::discover()` 返回 `{phys_base: 0xFE800400, len: 255, ec_base: 0x8400}`，映射后直读 `0x8418..0x841D` 与运行中 v91 进程经 KBC 的实时快照一致（46/30/30/28… 动态温度同趋势），解除映射成功。
+- **产物**：`JiaoLongControl.exe` 11,300,352 B（requireAdministrator / 10.21.16.93）；`dist/JiaoLongControl-v10.21.16.93_{full,update}.zip` 5,608,601 B（SHA256 `7FCF0B0B…D1DFDB0`）、`Setup.exe` 6,784,870 B（SHA256 `2EDF552E…F938`）、`SHA256SUMS-v10.21.16.93.txt`。
+
+---
+
+## v10.21.16.94 更新（EC 风扇 RPM 直读 + 功耗/温度上限诊断 + 应用内卸载 + 性能优化）
+
+- **风扇 RPM 优先直读 EC**：`firmware::get_fan_speeds` 在 ACPI EC 内存窗口可用时读 `0x849B..0x849E`（`F1HI/F1LO`、`F2HI/F2LO`，大端 16 位；ACPI EC SSDT `WMAA` GET 0x0D00 亦确认 F1/F2 为两组风扇转速），失败才回落 WMI `CPUGPUFanSpeed`。
+- **CSPL/FPPT/CTCL 验证并展示**：DSDT `MSPL`/`MFPT` 将 CSPL/FPPT 钳位 45/55W、65/75W 后 ×1000（mW）写入 WMI 遥测；`COMM` 将 CTCL 原值上报。结论：CSPL=持续功耗上限(W, PL1 口径)、FPPT=短时功耗上限(W, PL2 口径)、CTCL=临界温度上限(℃)，非全部温度阈值。诊断报告新增「EC 功耗/温度上限」检查项；`Maintenance.EcScan` 返回 `PowerLimitCspl/Fppt/Ctcl` 并在设置页展示；`jlcctl ec-scan` 同步输出 CSPL/FPPT/CTCL 与 F1/F2 RPM。
+- **CFNH 协议反向解析**（产出 `D:/tmp/cfnh_out/REPORT.md`）：实际 WMI 入口为 `\_SB.PCI0.WMID.WMAA`（非方法 CFNH）。`WMAA(Arg2 buffer)`：`FUN1=u16@0` 操作码（GET=0xFA00 / SET=0xFB00）、`FUN2=u16@2` 功能码、`FUN3..5=u8@4..6`；返回 `RETS`：`SGER@0`、`FUTR@2`、`FRD0@4`、`FRD1@6`、`FRD2..4@0x0A..0x12`。功能码：0x0800 ITSM 模式(0/1/2)、0x0900 GPU 模式、0x0B00 FNHK、0x0C00 TOCP、0x0D00 读风扇 RPM、0x0F00 FWDE、0x1000 LEDM、0x1100 RGBR/G/B、0x1200 KBNL、0x1300 ECWR、0x1400 FAAP、0x1500 FASP、0x1600 TSR6、0x1700 CMEN（FUN3=2/3/4 可写 CSPL/FPPT/CTCL）。暂未接入应用写路径（仅只读展示）。
+- **应用内卸载**：设置页底部新增「卸载软件」卡片 → 二次确认弹窗 → `host::launch_uninstaller()` 启动安装目录 `unins*.exe /SILENT /NORESTART`，随后正常退出；卸载器清理驱动服务、文件、快捷方式并保留 `config` 数据。
+- **性能优化**（多 Agent 审计 + 逐项落地）：
+  - `home.rs` 保存场景按钮不再每帧 `app.cfg.clone()`（改为点击时 `Msg::SaveCfgNow`）；`battery.rs` 启用阈值同样改 `Msg::BatEnableNow`，消除 Home/电池页每帧整份配置深克隆。
+  - `sensors.rs` 预警历史/遥测/电池历史/读数全部改为借用切片，去除每帧数组及字符串克隆。
+  - `curve.rs` 实时运行点从静态层移入动态层，静态曲线缓存不再每秒被温度/转速击穿重绘。
+  - `chart.rs` TrendChart 静态层哈希改为 `指针+长度+首尾值`，从每帧 O(6×1800) 降为 O(6)。
+  - `firmware.rs` `get_system_per_mode`/`get_gpu_mode` 增加 3s TTL 缓存并在写入后失效，减少每 2 秒一次的 WMI ExecMethod。
+- **测试**：`cargo test --release -p jlc-hw --lib` 22 passed / 2 ignored；正式版 11,312,640 B（requireAdministrator / 10.21.16.94）。实机已确认内存读 F1/F2 与 RPC 风扇 RPM 一致（1164↔1158、1237↔1230）。
+- **产物**：`dist/JiaoLongControl-v10.21.16.94_{full,update}.zip` 5,612,919 B（SHA256 `D0658B63…78EBCE`）、`Setup.exe` 6,790,059 B（SHA256 `B280AEAA…DB3C19`）、`SHA256SUMS-v10.21.16.94.txt`。
+
+---
+
+## v10.21.16.95 修复（开机 --boot 托盘隐藏启动「未响应 / 打不开」根因）
+
+- **根因 1（主因，UI 线程死锁）**：`host.rs::find_main_cb` 对同进程所有窗口调用 `GetWindowTextW`；Windows 对同进程跨线程窗口会同步 `SendMessage(WM_GETTEXT)`。`--boot` 隐藏启动时 UI 线程每 700/1500ms 执行 `HiddenProbe -> main_window_visible() -> main_window() -> EnumWindows`，遇到 `wgpu Device Class` / NVIDIA 驱动创建的顶层窗口（所属线程不泵消息）即永久阻塞，Windows 判定「未响应」。可见启动走 Tick 分支不调 HiddenProbe，所以关掉重开正常。
+  - 修复：`find_main_cb` 跳过同进程非当前线程窗口；主窗口查找不再在托盘线程热路径执行；托盘定时器改用 `main_window_visible_cached()`（仅 `IsWindow`/`IsWindowVisible`，不发消息）；`HiddenProbe` 间隔改 700ms。
+- **根因 2（启动阻塞 ~6s，daemon 锁被 THRM 管道 I/O 占住）**：`background_loop` 在 `wstate` 主写锁内调用 `thrm.tick`；THRM Core 无响应时管道 connect/write/read 超时累计约 6s，期间所有 `ConfigCtrl.GetConfig` 等 RPC 拿不到读锁，Boot 延迟 6~7s（冷启动更久，直接放大未响应/加载态）。
+  - 修复：`Inner.thrm` 改为独立 `Arc<Mutex<ThrmState>>` + 无阻塞 JSON 视图 `thrm_view`；`ThrmLink.GetState`/`IsRunning`/`Status.GetStatus` 读视图快照；`DetectDevice`/`GetFanRpm` 用 `try_lock` 失败降级返回缓存；`SetEnabled`/`Push`/`Pull`/测试连接只锁 THRM 锁，不再持主状态锁；后端 tick 移出主锁并在结束后刷新视图。实测可见启动 7.5s → 1.5s，隐藏启动 Boot ~1.0s。
+- **托盘/显示请求健壮性**：`Shell_NotifyIcon(NIM_MODIFY)` 全部移交独立 `jlc-tray-tip` 工作线程（合并积压、`MENU_OPEN` 期间暂停调用）；`show_main_window()` 改非阻塞 `ShowWindowAsync` + 挂起标记 `SHOW_PENDING`，由主线程 `apply_pending_show()` 兜底（窗口未创建/主线程忙时不丢请求、不跨线程同步阻塞托盘线程）；第二实例唤起也走该路径。
+- **启动诊断日志**：`%LOCALAPPDATA%\JiaoLongControl\startup.log`（每次启动截断）：关键启动里程碑、首帧/慢 update/view（≥250ms，最多 30 条）、PANIC hook、托盘菜单开合耗时、窗口显示请求/应用记录。
+- **验证**：`cargo test --release -p jlc-hw --lib` 22 passed / 2 ignored；隐藏启动 Boot 完成 ~1.0s、主窗口隐藏时响应 0ms；托盘模拟双击 52ms 显示且响应 0ms；第二实例 158ms 退出并使首实例窗口 159ms 显示；正式版 11,344,384 B（`requireAdministrator` / `10.21.16.95`）。产物：`JiaoLongControl-v10.21.16.95-full/update.zip` 5,629,833 B（SHA256 `96D73D12…2C1B1B31`）、`Setup.exe` 6,798,479 B（SHA256 `B17ED6ED…831643D6`）。
+
+---
+
+## v10.21.16.96 修复（开机/最小化「打不开」二次根因 + 多实例误投 + 并行测试加固）
+
+- **根因 3（`--boot` 由任务计划启动时窗口被隐藏/最小化）**：任务计划启动进程时 `STARTUPINFO.wShowWindow` 会劫持进程第一次 `ShowWindow`，把 iced 的 `visible: true` 变成隐藏或「显示但最小化」；而 `app.hidden` 仍为 false，`HiddenProbe` 不订阅、状态与窗口脱节 → 托盘点「显示界面」也无主线程恢复路径。
+  - 修复：`main.rs` 非最小化启动调用 `host::arm_boot_show()`；`host.rs` 新增 `apply_pending_show()` 主线程强制显示并校验（`force_show_verified`：按 `IsWindowVisible/IsIconic` 真实状态最多重试 3 次，纠正被劫持的首次调用）。`WindowId`、`Tick`(1s)、`HiddenProbe`(700ms) 三处消费；`Tick` 发现窗口既不可见又未最小化则转入托盘态（隐藏探针接管）。`main_window_visible()` 口径改为「可见且非最小化」。
+- **根因 4（多实例唤起误投）**：第二实例原用 `FindWindow("JLC_TrayHost", NULL)` 全局找托盘窗口，同机有多个实例（正式实例 + 沙箱/测试实例、或不同 `JLC_PORT`）时会把 `WM_APP_SHOW` 投给别的实例；兜底按标题 `JiaoLong Control` 全局找同样歧义。
+  - 修复：托盘宿主窗口标题改为实例隔离 `JLC Tray Host <JLC_PORT|default>`，第二实例 `FindWindowW(class, title)` 精确匹配并重试 30×40ms（覆盖首实例托盘窗口尚未创建）；删除标题兜底；`fd` 兜底 `FindWindowW` 增加 `GetWindowThreadProcessId == 当前进程` 校验。
+- **状态机细节**：`SHOW_PENDING/SHOW_DEADLINE` 合并为 `Mutex<ShowReq{pending,boot,deadline}>`；启动请求(`boot`)在首次成功显示前不因 TTL 过期放弃；非启动请求若 `apply` 时窗口已处于最小化则丢弃并记 `apply_pending_show dropped (window minimized by user)`（避免把用户刚最小化的窗口拉回）；`Msg::Minimize`、`hide_main_window` 清 pending。第二实例不再 `reset_trace()`（仅首实例清日志），`trace` 整行一次 `write_all` 防并发黏连。
+- **性能/效率**（并行性能审计落地）：THRM 未运行时后台循环跳过每秒整份配置深拷贝与视图刷新；风扇曲线「当前温度竖线」移入动态层，不再每秒击穿静态缓存；OSD `notify_perf` 的性能遥测改后台线程（原在 UI 线程同步取快照）；键盘低级钩子只读原子量 `HOOK_TAKEOVER`（原每次按键 `load_cfg` 全量克隆/可能 RPC）；卸载确认退出改后台线程（原 UI 线程 `exit_app` 阻塞）；`Snap::from_json` 克隆等大改项保留建议未动。
+- **并行测试（多 Agent，独立沙箱/端口/桌面）**：
+  - 功能回归全过：多实例隔离 16/16（A↔C 各自 0 误投，trace 只命中自身托盘）、并发唤起 100/100（p50≈170ms）、开关振荡 30/30、最小化振荡 20/20、随机模糊 60s 45/45 wake、boot 隐藏+第二实例 50/150/400ms 竞态 9/9、启动矩阵 24 组合（bm0 1.22–1.44s；环境重载下首帧抖动经 12s 复测全过）、FAIL-1 残留 pending 复活 6/6 保持最小化（trace 有 dropped 行）、多实例隔离 6/6、并发 20 第二实例 trace 51 行无黏连。
+  - 窗口矩阵旧版曾测出 2 项 FAIL（残留 pending 复活、BootMinimized+--boot 50ms 请求丢失）与 S7 误投，本轮全部修复并经复测验证。
+  - 工作区单测：`jlc-hw` 22 passed / 2 ignored，`jiaolongd` 3 passed；`jiaolong-ice` 0 单测（E2E 覆盖）。
+  - 已知遗留（非本次 bug）：隐藏静置 CPU ≈0.42s/20s（≈2%，来自 daemon 1Hz 温度预警采样 + OSD 线程 70ms 轮询），trace 零新增；如需更极致「隐藏零唤醒」可进一步降采样频率（影响预警时效，未擅自改）。
+- **产物**：正式版 `JiaoLongControl.exe` 11,348,992 B（`requireAdministrator` / `10.21.16.96`）；`dist/JiaoLongControl-v10.21.16.96-full.zip` 与 `-update.zip` 5,632,628 B（SHA256 `19C623CB…CB593365`）、`Setup.exe` 6,800,675 B（SHA256 `F00D9DBC…3936C2276`）、`SHA256SUMS-v10.21.16.96.txt`。

@@ -105,10 +105,6 @@ fn threshold_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let can_enable = available && !poisoned && allow_write && valid && ac;
     let can_restore = available && J::iv(s, "Mode") != 0;
 
-    let mut en_cfg = app.cfg.clone();
-    J::set(&mut en_cfg, "Battery.Low", json!(low));
-    J::set(&mut en_cfg, "Battery.High", json!(high));
-
     let mut col: Vec<El<'a>> = vec![
         section_title(pal, "阈值设置", pal.accent),
         toggle(
@@ -162,7 +158,7 @@ fn threshold_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
         btn_kind(
             pal,
             "启用 / 更新阈值",
-            Msg::Act(Act::BatEnable { cfg: en_cfg, low, high, allow_initial: allow_init }),
+            Msg::BatEnableNow { low, high, allow_initial: allow_init },
             BtnKind::Accent,
             true,
         )
@@ -170,7 +166,7 @@ fn threshold_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
         btn(
             pal,
             "启用 / 更新阈值",
-            Msg::Act(Act::BatEnable { cfg: en_cfg, low, high, allow_initial: allow_init }),
+            Msg::BatEnableNow { low, high, allow_initial: allow_init },
         )
     };
     col.push(

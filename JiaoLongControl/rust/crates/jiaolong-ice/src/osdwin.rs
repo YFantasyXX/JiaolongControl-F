@@ -415,6 +415,9 @@ struct Job {
 static STATE: OnceLock<jiaolongd::State> = OnceLock::new();
 static OSD_HWND: AtomicIsize = AtomicIsize::new(0);
 static DETECT_NOW: AtomicBool = AtomicBool::new(false);
+/// 键盘钩子是否接管音量键（enabled && suppress_native_volume）：由 OSD 轮询线程刷新，
+/// 钩子回调只读原子量，绝不在系统级 LL 钩子内做配置 RPC / Value 克隆。
+static HOOK_TAKEOVER: AtomicBool = AtomicBool::new(false);
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 
 static OSD_ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
@@ -642,7 +645,8 @@ pub fn notify_perf(mode: i32) {
         let mut b = BASE.lock().unwrap_or_else(|e| e.into_inner());
         b.perf = Some(mode);
     }
-    show_perf_mode(mode, false);
+    // OSD 性能遥测可能触发同步硬件快照（缓存过期时数百 ms~秒级）：放后台线程，绝不在 UI 线程等待
+    std::thread::spawn(move || show_perf_mode(mode, false));
 }
 
 pub fn notify_keyboard(level: i32) {
@@ -1044,12 +1048,14 @@ fn poll_loop() {
     // 初始化基线：静默，不弹启动 OSD
     {
         let (cfg, _) = load_cfg();
+        HOOK_TAKEOVER.store(cfg.enabled && cfg.suppress_native_volume, Ordering::Relaxed);
         let mut b = BASE.lock().unwrap_or_else(|e| e.into_inner());
         detect_states(&mut b, &cfg);
     }
     loop {
         std::thread::sleep(Duration::from_millis(70));
         let (cfg, _) = load_cfg();
+        HOOK_TAKEOVER.store(cfg.enabled && cfg.suppress_native_volume, Ordering::Relaxed);
         let now = Instant::now();
         let force = DETECT_NOW.swap(false, Ordering::Relaxed);
         if force || now.duration_since(last_poll) >= Duration::from_millis(cfg.poll_ms.max(200)) {
@@ -1071,8 +1077,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         let kb = &*(lp as *const KbdLlHookStruct);
         let vk = kb.vk_code;
         let down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
-        let (cfg, _) = load_cfg();
-        let takeover = cfg.enabled && cfg.suppress_native_volume;
+        let takeover = HOOK_TAKEOVER.load(Ordering::Relaxed);
         let is_vol = vk == 0xAF || vk == 0xAE || vk == 0xAD;
         if is_vol && takeover {
             if down {

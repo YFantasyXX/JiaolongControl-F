@@ -803,6 +803,13 @@ fn modal_overlay<'a>(app: &'a App, pal: Pal) -> Element<'a, Msg> {
                 ConfirmKind::ResetAdaptive => {
                     ("重置自适应学习", "将清除已学习到的风扇曲线修正量，恢复为原始曲线。".to_string())
                 }
+                ConfirmKind::Uninstall => {
+                    (
+                        "卸载 JiaoLong Control",
+                        "将启动卸载程序并退出本软件，移除程序文件、驱动服务与快捷方式；安装目录下的 config 配置与自适应学习数据会保留。"
+                            .to_string(),
+                    )
+                }
             };
             column![
                 text(title).size(17).color(pal.text).font(fnt(iced::font::Weight::Semibold)),

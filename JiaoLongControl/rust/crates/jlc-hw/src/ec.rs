@@ -32,6 +32,31 @@ type FnInit = unsafe extern "system" fn() -> i32;
 type FnShutdown = unsafe extern "system" fn();
 type FnGet = unsafe extern "system" fn(u16, *mut u8, u8) -> i32;
 type FnSet = unsafe extern "system" fn(u16, u8, u8) -> i32;
+/// Bldring64/WinIO 风格物理内存映射请求结构（40 字节）：
+/// `{ size (in), phys_addr (in), section_handle (out), mapped_base (out), section_object (out) }`。
+/// `MapPhysToLin` 传入结构体指针并返回 `mapped_base`；`UnmapPhysicalMemory` 传入同一个结构体指针。
+type FnMapPhys = unsafe extern "system" fn(*mut [u64; 5]) -> *mut u8;
+type FnUnmapPhys = unsafe extern "system" fn(*mut [u64; 5]) -> i32;
+
+/// 已映射的 EC 物理内存窗口（仅读）。
+struct EcMem {
+    ptr: *const u8,
+    window: crate::acpi::EcMemWindow,
+    req: Box<[u64; 5]>,
+    unmap: FnUnmapPhys,
+}
+
+unsafe impl Send for EcMem {}
+unsafe impl Sync for EcMem {}
+
+impl EcMem {
+    #[inline]
+    fn read(&self, ec_addr: u16) -> Option<u8> {
+        let off = self.window.offset_of(ec_addr)?;
+        // volatile：EC RAM 由硬件并发更新，禁止编译器缓存/合并读取
+        Some(unsafe { std::ptr::read_volatile(self.ptr.add(off)) })
+    }
+}
 
 // 驱动 DLL 的导出函数并不遵守 Win64 ABI 的易失/非易失寄存器约定（实测会破坏 rbx/rsi/rdi 等），
 // release 优化后把状态放在寄存器里就会被踩坏（报错乱码/访问违规）。这里用汇编包装保存/恢复
@@ -105,6 +130,35 @@ pub struct Ec {
     _shutdown: FnShutdown,
     get: FnGet,
     set: FnSet,
+    /// ACPI 声明的 EC RAM 物理内存窗口（映射成功时启用，仅用于读加速）
+    mem: Option<EcMem>,
+}
+
+impl Drop for Ec {
+    fn drop(&mut self) {
+        if let Some(m) = self.mem.take() {
+            unsafe {
+                jlc_safe_call3(m.unmap as usize, m.req.as_ptr() as usize, 0, 0);
+            }
+        }
+    }
+}
+
+fn map_ec_memory(lib: &DynamicLibrary) -> Option<EcMem> {
+    let window = crate::acpi::discover()?;
+    let map: FnMapPhys = unsafe { lib.symbol("MapPhysToLin")? };
+    let unmap: FnUnmapPhys = unsafe { lib.symbol("UnmapPhysicalMemory")? };
+    let mut req: Box<[u64; 5]> = Box::new([window.len as u64, window.phys_base, 0, 0, 0]);
+    let ptr = unsafe { jlc_safe_call3(map as usize, req.as_mut_ptr() as usize, 0, 0) } as *mut u8;
+    if ptr.is_null() {
+        return None;
+    }
+    Some(EcMem {
+        ptr,
+        window,
+        req,
+        unmap,
+    })
 }
 
 unsafe impl Send for Ec {}
@@ -164,14 +218,21 @@ impl Ec {
         if (ok & 0xFF) == 0 {
             return Err("Blding 驱动初始化失败（需要管理员权限且驱动服务 JiaoLongDriver64 正在运行）".to_string());
         }
+        let mem = map_ec_memory(&lib);
         let ec = Self {
             _lib: lib,
             _shutdown: shutdown,
             get,
             set,
+            mem,
         };
         ec.ec_init();
         Ok(ec)
+    }
+
+    /// 当前是否已启用 ACPI EC 内存窗口直读。
+    pub fn memory_window(&self) -> Option<(u64, u32, u16)> {
+        self.mem.as_ref().map(|m| (m.window.phys_base, m.window.len, m.window.ec_base))
     }
 
     fn port_read(&self, port: u16) -> Result<u8, String> {
@@ -261,10 +322,16 @@ impl Ec {
         }
     }
 
-    /// KBC 单字节读取（命令 0x92）。地址先做只读白名单校验。
+    /// 单字节读取（只读白名单校验）。地址落在 ACPI EC 内存窗口内时直接内存直读（不走 KBC 端口），
+    /// 否则走 KBC 0x92 事务。
     pub fn kbc_read(&self, addr: u16) -> Result<u8, String> {
         if !is_allowed_read(addr) {
             return Err(format!("读取地址 0x{addr:04X} 不在白名单内"));
+        }
+        if let Some(m) = &self.mem {
+            if let Some(v) = m.read(addr) {
+                return Ok(v);
+            }
         }
         let _g = IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -355,6 +422,34 @@ impl Ec {
             }
         }
         out
+    }
+
+    /// 风扇实测转速（EC RAM 0x849B..0x849E：F1HI/F1LO、F2HI/F2LO，高字节在前）。
+    /// 由 ACPI EC SSDT 的 `CFNH` 方法确认：F1=CPU 风扇、F2=GPU 风扇。
+    /// 返回 `(cpu_rpm, gpu_rpm)`；读取失败或数值明显越界（> 10000 RPM）时返回 None。
+    pub fn fan_rpms(&self) -> Option<(i32, i32)> {
+        let hi1 = self.kbc_read(0x849B).ok()? as i32;
+        let lo1 = self.kbc_read(0x849C).ok()? as i32;
+        let hi2 = self.kbc_read(0x849D).ok()? as i32;
+        let lo2 = self.kbc_read(0x849E).ok()? as i32;
+        let cpu = fan_rpm_from_bytes(hi1 as u8, lo1 as u8);
+        let gpu = fan_rpm_from_bytes(hi2 as u8, lo2 as u8);
+        if cpu > 10_000 || gpu > 10_000 {
+            return None;
+        }
+        Some((cpu, gpu))
+    }
+
+    /// EC 功耗/温度保护寄存器（只读）：
+    /// - CSPL (0x84F6)：持续功耗上限（W，PL1 口径；DSDT `MSPL` 按平台钳位 45/55W 后 ×1000 以 mW 上报）
+    /// - FPPT (0x84F7)：短时功耗上限（W，PL2 口径；DSDT `MFPT` 钳位 65/75W 后 ×1000 以 mW 上报）
+    /// - CTCL (0x84F8)：临界温度上限（℃；DSDT `COMM` 原值上报，实测 95）
+    /// 返回 (CSPL, FPPT, CTCL)；任一读取失败返回 None。
+    pub fn power_limits(&self) -> Option<(u8, u8, u8)> {
+        let cspl = self.kbc_read(0x84F6).ok()?;
+        let fppt = self.kbc_read(0x84F7).ok()?;
+        let ctcl = self.kbc_read(0x84F8).ok()?;
+        Some((cspl, fppt, ctcl))
     }
 
     /// 低段 TSR 0x8418..0x841B（布局上位于 TSR6..9 之前，按 0x8417=TSR1 推断为 TSR2..TSR5）。
@@ -466,6 +561,12 @@ impl Ec {
     }
 }
 
+/// F1HI/F2HI 在高字节（大端）：`RPM = hi * 256 + lo`。
+#[inline]
+fn fan_rpm_from_bytes(hi: u8, lo: u8) -> i32 {
+    ((hi as i32) << 8) | lo as i32
+}
+
 fn is_allowed_read(addr: u16) -> bool {
     matches!(
         addr,
@@ -508,6 +609,13 @@ pub fn global() -> Result<&'static Ec, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn fan_rpm_uses_big_endian_bytes() {
+        assert_eq!(super::fan_rpm_from_bytes(0x04, 0x8C), 1164);
+        assert_eq!(super::fan_rpm_from_bytes(0x04, 0xD5), 1237);
+        assert_eq!(super::fan_rpm_from_bytes(0x00, 0x00), 0);
+    }
+
+    #[test]
     #[ignore = "访问真实 EC 硬件，仅在实机手动运行"]
     fn ec_kbc_probe() {
         let e = super::global().expect("ec open");
@@ -522,5 +630,46 @@ mod tests {
         }
         eprintln!("kbc_read ok={ok}/6 last={last:?}");
         assert!(ok >= 1, "kbc_read failed: {last:?}");
+    }
+
+    #[test]
+    #[ignore = "访问真实 EC 物理内存窗口，仅在实机手动运行"]
+    fn probe_ec_memory_window() {
+        let w = crate::acpi::discover().expect("ACPI DSDT 应声明 EC 内存窗口");
+        eprintln!("window: {w:?}");
+        assert_eq!(w.ec_base & 0xFF00, 0x8400, "EC 窗口页应为 0x84xx");
+        assert_eq!(w.offset_of(0x841C), Some(0x1C));
+        // 结构见 Bldring64/WinIO: { size, phys_addr, out: section_handle, out: mapped_base, out: section_object }
+        type FnMap = unsafe extern "system" fn(*mut [u64; 5]) -> *mut u8;
+        type FnUnmap = unsafe extern "system" fn(*mut [u64; 5]) -> i32;
+        let path = std::env::var("JLC_BLDING_DLL").expect("JLC_BLDING_DLL");
+        let lib = crate::win::DynamicLibrary::load(&path).expect("load dll");
+        let (init, map, unmap) = unsafe {
+            (
+                lib.symbol::<super::FnInit>("InitializeBldring").expect("init sym"),
+                lib.symbol::<FnMap>("MapPhysToLin").expect("map sym"),
+                lib.symbol::<FnUnmap>("UnmapPhysicalMemory").expect("unmap sym"),
+            )
+        };
+        let ok = unsafe { super::jlc_safe_call3(init as usize, 0, 0, 0) };
+        eprintln!("init -> {ok:#x}");
+        let mut st = [w.len as u64, w.phys_base, 0, 0, 0];
+        let ptr = unsafe { super::jlc_safe_call3(map as usize, st.as_mut_ptr() as usize, 0, 0) } as *mut u8;
+        eprintln!(
+            "MapPhysToLin -> {ptr:?} st={:x?} last_err={}",
+            st,
+            unsafe { crate::win::GetLastError() }
+        );
+        if !ptr.is_null() {
+            for a in [0x8410u16, 0x8417, 0x8418, 0x841C, 0x841D, 0x841F, 0x8420, 0x8425, 0x844C, 0x8450, 0x8454, 0x8456, 0x8460, 0x8461, 0x848E, 0x848F, 0x8496, 0x849B, 0x849C, 0x849D, 0x849E, 0x84A8, 0x84D0, 0x84D1, 0x84D2, 0x84E1, 0x84E3, 0x84E4, 0x84E8, 0x84E9, 0x84EA, 0x84EB, 0x84F0, 0x84F2, 0x84F3, 0x84F4, 0x84F6, 0x84F7, 0x84F8] {
+                let off = (a - w.ec_base) as usize;
+                if off < w.len as usize {
+                    let memv = unsafe { std::ptr::read_volatile(ptr.add(off)) };
+                    eprintln!("addr 0x{a:04X}: mem={memv} (0x{memv:02X})");
+                }
+            }
+            let un = unsafe { super::jlc_safe_call3(unmap as usize, st.as_mut_ptr() as usize, 0, 0) };
+            eprintln!("Unmap -> {un:#x}");
+        }
     }
 }

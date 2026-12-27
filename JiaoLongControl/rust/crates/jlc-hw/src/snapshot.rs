@@ -177,11 +177,22 @@ pub struct ChargeThreshold {
     pub paused: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct FansSnapshot {
     pub cpu_rpm: i32,
     pub gpu_rpm: i32,
+    pub cpu_percent: i32,
+}
+
+impl Default for FansSnapshot {
+    fn default() -> Self {
+        Self {
+            cpu_rpm: 0,
+            gpu_rpm: 0,
+            cpu_percent: -1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -244,6 +255,28 @@ fn gpu_from_nvml(g: nvml::GpuRead) -> GpuSnapshot {
 /// 有效温度范围（与原版/前端一致：<=0 或 >=150 视为不可用）。
 fn temp_valid(v: f64) -> bool {
     v > 0.0 && v < 150.0
+}
+
+/// 原厂控制台风扇百分比口径（40 系满转 6000 RPM）：percent = round(rpm / 60)，范围 0..=100。
+pub fn gpu_fan_percent_from_rpm(rpm: i32) -> i32 {
+    if rpm <= 0 {
+        return 0;
+    }
+    ((rpm as f64) / 60.0).round().clamp(0.0, 100.0) as i32
+}
+
+#[cfg(test)]
+mod fan_pct_tests {
+    use super::gpu_fan_percent_from_rpm;
+
+    #[test]
+    fn oem_fan_percent_matches_reference() {
+        assert_eq!(gpu_fan_percent_from_rpm(1965), 33); // 原厂真机对照样本
+        assert_eq!(gpu_fan_percent_from_rpm(2829), 47);
+        assert_eq!(gpu_fan_percent_from_rpm(6000), 100);
+        assert_eq!(gpu_fan_percent_from_rpm(0), 0);
+        assert_eq!(gpu_fan_percent_from_rpm(-1), 0);
+    }
 }
 
 fn round2(v: f64) -> f64 {
@@ -518,10 +551,18 @@ pub fn build(cfg: &config::Config) -> Snapshot {
     let power = sys::power_status();
 
     // 风扇转速 (EC 方法 CPUGPUFanSpeed)；无权限/不支持时 0
-    let fans = match firmware::get_fan_speeds() {
+    let fans_res = firmware::get_fan_speeds();
+    let fans_ec_ok = fans_res.is_ok();
+    let fans = match fans_res {
         Ok(f) => FansSnapshot {
             cpu_rpm: f.cpu_rpm,
             gpu_rpm: f.gpu_rpm,
+            // 与 GPU 同口径：原厂 RPM/60 折算百分比（0 RPM 停转为 0%，读数异常越界为 -1）
+            cpu_percent: if (0..6800).contains(&f.cpu_rpm) {
+                gpu_fan_percent_from_rpm(f.cpu_rpm)
+            } else {
+                -1
+            },
         },
         Err(_) => FansSnapshot::default(),
     };
@@ -529,6 +570,16 @@ pub fn build(cfg: &config::Config) -> Snapshot {
     let mut gpu = gpu;
     if fans.gpu_rpm > 0 {
         gpu.fan_rpm = fans.gpu_rpm as f64;
+    }
+    // GPU 风扇百分比：NVML 百分比接口有效优先；EC 控风笔记本（NVML GetNumFans=0）按原厂控制台口径 RPM/60 折算
+    // （宝龙达 EC 无独立 PWM 占空比寄存器，实测 0x75B/0x75C 恒 0；0 RPM 停转时应显示 0% 而非 --）；
+    // EC 转速不可用时再试 NVAPI CoolerSettings（部分台式卡兜底）。
+    if !(0..=100).contains(&gpu.fan_percent) {
+        if fans_ec_ok && (0..6800).contains(&fans.gpu_rpm) {
+            gpu.fan_percent = gpu_fan_percent_from_rpm(fans.gpu_rpm);
+        } else if let Some(duty) = crate::nvcurve::gpu_fan_duty_percent(None) {
+            gpu.fan_percent = duty;
+        }
     }
 
     let disks: Vec<DiskVolume> = sys::logical_disks()

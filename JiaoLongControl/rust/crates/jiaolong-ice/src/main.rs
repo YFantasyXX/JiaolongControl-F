@@ -40,16 +40,27 @@ fn ensure_config_file() {
 }
 
 fn main() -> iced::Result {
+    // 单实例：已在运行时仅唤起现有窗口并退出（CLI 投递不弹窗，与原版一致）
+    // 注意：第二实例绝不能 reset_trace()，否则会清掉首个实例的启动诊断日志。
     ensure_config_file();
     // 命令行切换（--scene/--cpu/--fan/--power）写 cli-command.txt，由 daemon 后台消费
     let cli_only = host::handle_cli_args();
-    // 单实例：已在运行时仅唤起现有窗口并退出（CLI 投递不弹窗，与原版一致）
     if !host::acquire_single_instance() {
         if !cli_only {
-            host::show_main_window();
+            host::request_existing_show();
+            // 给首个实例一点调度时间（PostMessage/异步显示均不阻塞）
+            std::thread::sleep(Duration::from_millis(60));
         }
         return Ok(());
     }
+    host::reset_trace();
+    host::trace("main start");
+    // 把 panic 写入启动诊断日志，便于定位被 winit catch_unwind 吞掉的 UI 线程异常
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        host::trace(&format!("PANIC: {info}"));
+        default_hook(info);
+    }));
     // daemon 的 WMI/COM 初始化会占用主线程为 MTA，而 winit 需要主线程为 STA（OleInitialize）。
     // 因此在工作线程里启动 daemon，只把句柄交回主线程。
     let port = std::env::var("JLC_PORT").ok().and_then(|s| s.parse::<u16>().ok()).unwrap_or(DAEMON_PORT);
@@ -57,12 +68,18 @@ fn main() -> iced::Result {
         .join()
         .expect("daemon boot thread panicked");
     let cfg0 = rpc::call_no_params(&state, "ConfigCtrl.GetConfig").unwrap_or(serde_json::Value::Null);
+    host::trace("daemon booted + config loaded");
     let boot_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--boot"))
         && cfg0
             .get("App")
             .and_then(|a| a.get("BootMinimized"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+    // 启动显示请求：任务计划的 STARTUPINFO 会劫持首次 ShowWindow（窗口变成隐藏/最小化），
+    // 必须由主线程在窗口创建后强制显示并校验真实状态。
+    if !boot_minimized {
+        host::arm_boot_show();
+    }
     let app_cfg = cfg0.get("App");
     let init_w = app_cfg
         .and_then(|a| a.get("WindowWidth"))
@@ -82,6 +99,7 @@ fn main() -> iced::Result {
 
     iced::application(
         move || {
+            host::trace("iced boot closure");
             let app = boot_app.clone();
             let task = app::initial_task(&app);
             (
@@ -89,7 +107,7 @@ fn main() -> iced::Result {
                 iced::Task::batch([window::oldest().map(app::Msg::WindowId), task]),
             )
         },
-        app::update,
+        update_timed,
         view_timed,
     )
     .title(|_: &app::App| APP_TITLE.to_string())
@@ -122,8 +140,8 @@ fn subscription(app: &app::App) -> Subscription<app::Msg> {
     if !app.hidden {
         subs.push(iced::time::every(Duration::from_secs(1)).map(|_| app::Msg::Tick));
     } else {
-        // 低频兜底：隐藏期间几乎零唤醒；若窗口已被托盘显示但未触发 Focused，也能恢复
-        subs.push(iced::time::every(Duration::from_millis(1500)).map(|_| app::Msg::HiddenProbe));
+        // 低频兜底：隐藏期间几乎零唤醒；若窗口已被托盘显示但未触发 Focused，也能恢复（同时处理挂起的显示请求）
+        subs.push(iced::time::every(Duration::from_millis(700)).map(|_| app::Msg::HiddenProbe));
     }
     // 全局快捷键：Ctrl+1..9 切换页面、Ctrl+0/, 系统设置、Esc 关闭弹窗
     subs.push(iced::keyboard::listen().map(app::Msg::Key));
@@ -135,6 +153,29 @@ fn subscription(app: &app::App) -> Subscription<app::Msg> {
     Subscription::batch(subs)
 }
 
+fn update_timed(app: &mut app::App, msg: app::Msg) -> iced::Task<app::Msg> {
+    let t = std::time::Instant::now();
+    let task = app::update(app, msg);
+    let ms = t.elapsed().as_millis();
+    static SLOW_UPDATE_N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if ms >= 250
+        && SLOW_UPDATE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 30
+    {
+        host::trace(&format!("slow update {ms}ms page={}", app.page.num()));
+    }
+    task
+}
+
 fn view_timed(app: &app::App) -> iced::Element<'_, app::Msg> {
-    view::view(app)
+    let t = std::time::Instant::now();
+    let el = view::view(app);
+    let ms = t.elapsed().as_millis();
+    static FIRST_VIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    static SLOW_VIEW_N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if FIRST_VIEW.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        host::trace(&format!("first view {ms}ms page={} hidden={}", app.page.num(), app.hidden));
+    } else if ms >= 250 && SLOW_VIEW_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 30 {
+        host::trace(&format!("slow view {ms}ms page={}", app.page.num()));
+    }
+    el
 }

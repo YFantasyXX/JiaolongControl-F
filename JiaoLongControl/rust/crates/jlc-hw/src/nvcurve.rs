@@ -826,3 +826,129 @@ pub fn reset_gpu_curve(gpu_index: Option<i32>) -> Result<(String, Value), String
     let log = clear_curve(gpu)?;
     Ok((log.join("; "), Value::Null))
 }
+
+// ---- GPU 风扇占空比（NVAPI NvAPI_GPU_GetCoolerSettings）----
+const ID_GPU_GET_COOLER_SETTINGS: u32 = 0xDA14_1340;
+const NVAPI_COOLER_TARGET_ALL: i32 = 7;
+const MAX_COOLERS_PER_GPU: usize = 20;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NvCoolerEntry {
+    // type, controller, defaultMin, defaultMax, currentMin, currentMax,
+    // currentLevel, defaultPolicy, currentPolicy, target, controlType, active
+    fields: [i32; 12],
+}
+
+#[repr(C)]
+struct NvCoolerSettings {
+    version: u32,
+    count: u32,
+    coolers: [NvCoolerEntry; MAX_COOLERS_PER_GPU],
+}
+
+// ABI 尺寸与 NVAPI 头一致（与 LibreHardwareMonitor NvCoolerSettings 对齐）
+const _: [(); 968] = [(); std::mem::size_of::<NvCoolerSettings>()];
+
+type GetCoolerSettingsFn = unsafe extern "system" fn(*mut c_void, i32, *mut NvCoolerSettings) -> i32;
+
+fn read_cooler_duty_raw(gpu_index: i32) -> Result<i32, String> {
+    ensure_initialized()?;
+    let gpu = gpu_handle(gpu_index)?;
+    let a = api()?;
+    let p = iface(a, ID_GPU_GET_COOLER_SETTINGS)?;
+    let f: GetCoolerSettingsFn = unsafe { std::mem::transmute_copy(&p) };
+    let mut st = NvCoolerSettings {
+        version: make_version(std::mem::size_of::<NvCoolerSettings>(), 2),
+        count: 0,
+        coolers: [NvCoolerEntry { fields: [0; 12] }; MAX_COOLERS_PER_GPU],
+    };
+    let rc = unsafe { f(gpu, NVAPI_COOLER_TARGET_ALL, &mut st) };
+    check(rc, "NvAPI_GPU_GetCoolerSettings")?;
+    let n = (st.count as usize).min(MAX_COOLERS_PER_GPU);
+    let mut fallback = None;
+    for c in st.coolers.iter().take(n) {
+        let lvl = c.fields[6]; // currentLevel（0..=100 %）
+        if (0..=100).contains(&lvl) {
+            if c.fields[11] != 0 {
+                return Ok(lvl); // 优先当前激活的风扇
+            }
+            if fallback.is_none() {
+                fallback = Some(lvl);
+            }
+        }
+    }
+    fallback.ok_or_else(|| "NVAPI 未返回有效风扇占空比".to_string())
+}
+
+/// 诊断：一次性打印 NVML/NVAPI 风扇占空比各接口的真实返回，供 jlcctl gpu-fan 使用。
+pub fn gpu_fan_diag() -> String {
+    let mut out = String::new();
+    match crate::nvml::global() {
+        Ok(n) => {
+            out.push_str(&format!("NVML nvmlDeviceGetFanSpeed: {:?}\n", n.fan_percent(0)));
+            out.push_str(&format!("NVML nvmlDeviceGetFanSpeed_v2: {:?}\n", n.fan_speed_v2(0, 0)));
+            out.push_str(&format!("NVML nvmlDeviceGetTargetFanSpeed: {:?}\n", n.target_fan_speed(0, 0)));
+            out.push_str(&format!("NVML nvmlDeviceGetNumFans: {:?}\n", n.num_fans(0)));
+            out.push_str(&format!("NVML nvmlDeviceGetFanSpeedRPM(fixed): {:?}\n", n.fan_rpm(0)));
+        }
+        Err(e) => out.push_str(&format!("NVML init failed: {e}\n")),
+    }
+    if let Err(e) = ensure_initialized() {
+        out.push_str(&format!("NVAPI init failed: {e}\n"));
+        return out;
+    }
+    let gpu = match gpu_handle(0) {
+        Ok(g) => g,
+        Err(e) => {
+            out.push_str(&format!("NVAPI gpu_handle failed: {e}\n"));
+            return out;
+        }
+    };
+    if let Ok(a) = api() {
+        if let Ok(p) = iface(a, ID_GPU_GET_COOLER_SETTINGS) {
+            let f: GetCoolerSettingsFn = unsafe { std::mem::transmute_copy(&p) };
+            for target in [NVAPI_COOLER_TARGET_ALL] {
+                let mut st = NvCoolerSettings {
+                    version: make_version(std::mem::size_of::<NvCoolerSettings>(), 2),
+                    count: 0,
+                    coolers: [NvCoolerEntry { fields: [0; 12] }; MAX_COOLERS_PER_GPU],
+                };
+                let rc = unsafe { f(gpu, target, &mut st) };
+                out.push_str(&format!(
+                    "NVAPI GetCoolerSettings(target={target}): rc={rc} ({}) version=0x{:X} count={}\n",
+                    describe_status(rc), st.version, st.count
+                ));
+                for (i, c) in st.coolers.iter().take((st.count as usize).min(4)).enumerate() {
+                    out.push_str(&format!(
+                        "  cooler[{}] type={} ctrl={} curLevel={} defLevel={} active={} min={} max={}\n",
+                        i, c.fields[0], c.fields[1], c.fields[6], c.fields[7], c.fields[11], c.fields[4], c.fields[5]
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// GPU 风扇真实 PWM 占空比（0..=100 %），NVAPI CoolerSettings.CurrentLevel，1.5s 缓存。
+/// 笔记本 EC 控风时 NVML `nvmlDeviceGetFanSpeed` 常返回不支持（-1），用本接口兜底。
+pub fn gpu_fan_duty_percent(gpu_index: Option<i32>) -> Option<i32> {
+    use std::time::{Duration, Instant};
+    static CACHE: OnceLock<Mutex<Option<(Instant, Option<i32>)>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, v)) = g.as_ref() {
+            if at.elapsed() < Duration::from_millis(1500) {
+                return *v;
+            }
+        }
+    }
+    let val = read_cooler_duty_raw(gpu_index.unwrap_or(-1))
+        .ok()
+        .filter(|v| (0..=100).contains(v));
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *g = Some((Instant::now(), val));
+    val
+}

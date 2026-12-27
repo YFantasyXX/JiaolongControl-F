@@ -12,8 +12,8 @@ use crate::views::{cols2, scroll_col, two};
 
 fn alert_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let st = &app.alert_state;
-    let readings = st.get("Readings").and_then(Value::as_array).cloned().unwrap_or_default();
-    let limits = st.get("Limits").cloned().unwrap_or(Value::Null);
+    let readings: &[Value] = st.get("Readings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    let limits = st.get("Limits").unwrap_or(&Value::Null);
     let fallback = |k: &str, d: i32| -> i32 {
         let v = J::iv(&limits, k);
         if v > 0 { v } else { d }
@@ -57,7 +57,7 @@ fn alert_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
         items.push(r.into());
     } else {
         let mut r = row![].spacing(10);
-        for rd in &readings {
+        for rd in readings {
             let label = J::s(rd, "Label");
             let val = J::f(rd, "Value");
             let lim = J::iv(rd, "Limit");
@@ -85,7 +85,7 @@ fn alert_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     items.push(slider_row(pal, "恢复回差", 0, 20, J::iv(&app.cfg, "TempAlert.Hysteresis"), 1, "°C", |v| Msg::Cfg("TempAlert.Hysteresis".to_string(), json!(v))).into());
 
     // 预警历史
-    let hist = st.get("History").and_then(Value::as_array).cloned().unwrap_or_default();
+    let hist: &[Value] = st.get("History").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     items.push(gap(6.0));
     items.push(row![
         text(format!("预警历史（{}）", hist.len())).size(12).color(pal.text),
@@ -96,10 +96,10 @@ fn alert_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     ]
     .align_y(Alignment::Center)
     .into());
-    let mut rows: Vec<El<'a>> = hist.iter().rev().take(12).cloned().map(|h| {
-        let label = J::s(&h, "Label");
-        let lim = J::f(&h, "Limit");
-        let peak = J::f(&h, "Peak");
+    let mut rows: Vec<El<'a>> = hist.iter().rev().take(12).map(|h| {
+        let label = J::s(h, "Label");
+        let lim = J::f(h, "Limit");
+        let peak = J::f(h, "Peak");
         let started = h.get("StartedAt").and_then(Value::as_i64).unwrap_or(0);
         let ended = h.get("EndedAt").and_then(Value::as_i64).unwrap_or(0);
         let state = if ended > 0 {
@@ -295,7 +295,7 @@ fn memory_disks_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
 
 fn telemetry_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let tel = &app.telemetry;
-    let samples = tel.get("Samples").and_then(Value::as_array).cloned().unwrap_or_default();
+    let samples: &[Value] = tel.get("Samples").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     let total = tel.get("Total").and_then(Value::as_i64).unwrap_or(samples.len() as i64);
     let mut col: Vec<El<'a>> = vec![row![
         section_title(pal, "遥测记录", pal.ok),
@@ -357,7 +357,7 @@ fn telemetry_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
 
 fn battery_history_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let hist = &app.bat_hist;
-    let items = hist.get("Items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let items: &[Value] = hist.get("Items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     let cap = hist.get("Capacity").and_then(Value::as_i64).unwrap_or(items.len() as i64);
     // 导出按钮只发消息，CSV 在点击时由 Msg::BatHistExport 懒生成（原先每帧 view 都拼一遍历史 CSV）
     let mut col: Vec<El<'a>> = vec![row![

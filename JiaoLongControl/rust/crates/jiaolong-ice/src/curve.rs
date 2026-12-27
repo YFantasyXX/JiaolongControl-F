@@ -231,25 +231,7 @@ impl CurveEditor {
             }
         }
 
-        // 当前温度竖线
-        if let Some(t) = self.vline {
-            if (T_MIN..=T_MAX).contains(&t) {
-                let x = pl.x(t);
-                let st = Stroke {
-                    style: Style::Solid(self.vline_color),
-                    width: 1.4,
-                    line_dash: LineDash { segments: &[4.0, 3.0], offset: 0 },
-                    ..Default::default()
-                };
-                frame.stroke(&Path::line(Point::new(x, pl.t), Point::new(x, pl.bottom())), st);
-                let txt = format!("当前 {:.0}°C", t);
-                let bw = text_w(&txt, 10.0) + 12.0;
-                let bx = (x - bw / 2.0).clamp(pl.l, w - bw - 2.0);
-                let by = pl.t + 2.0;
-                frame.fill(&Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, 16.0), 4.0.into()), self.vline_color);
-                fill_text(frame, txt, Point::new(bx + bw / 2.0, by + 8.0), 10.0, Color::WHITE, TextAlign::Center, VAlign::Center);
-            }
-        }
+        // 当前温度竖线已移到 draw_dynamic：温度每秒变化不再击穿静态层缓存（网格/曲线/节点不重绘）
 
         // 曲线面积 + 折线
         if self.pts.len() >= 2 {
@@ -316,6 +298,32 @@ impl CurveEditor {
             );
         }
 
+    }
+
+    fn draw_dynamic(&self, frame: &mut canvas::Frame, state: &CurveState, w: f32, h: f32) {
+        let pl = Plot::new(w, h);
+        let pal = self.pal;
+
+        // 当前温度竖线（每秒随温度变化，放动态层避免静态层重绘）
+        if let Some(t) = self.vline {
+            if (T_MIN..=T_MAX).contains(&t) {
+                let x = pl.x(t);
+                let st = Stroke {
+                    style: Style::Solid(self.vline_color),
+                    width: 1.4,
+                    line_dash: LineDash { segments: &[4.0, 3.0], offset: 0 },
+                    ..Default::default()
+                };
+                frame.stroke(&Path::line(Point::new(x, pl.t), Point::new(x, pl.bottom())), st);
+                let txt = format!("当前 {:.0}°C", t);
+                let bw = text_w(&txt, 10.0) + 12.0;
+                let bx = (x - bw / 2.0).clamp(pl.l, w - bw - 2.0);
+                let by = pl.t + 2.0;
+                frame.fill(&Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, 16.0), 4.0.into()), self.vline_color);
+                fill_text(frame, txt, Point::new(bx + bw / 2.0, by + 8.0), 10.0, Color::WHITE, TextAlign::Center, VAlign::Center);
+            }
+        }
+
         // 实时运行点（当前温度 × 当前实际转速）：水平虚线引导 + 光点标记 + 胶囊标签
         // 画在曲线与节点之上，避免被选中光环 / 学习曲线遮挡
         if let Some((lt, ls)) = self.live {
@@ -349,15 +357,15 @@ impl CurveEditor {
                 };
                 let by = if lp.y - gap - bh >= pl.t { lp.y - gap - bh } else { lp.y + gap };
                 let by = by.clamp(pl.t, (pl.bottom() - bh).max(pl.t));
-                frame.fill(&Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, bh), 9.0.into()), lc);
-                fill_text(frame, txt, Point::new(bx + bw / 2.0, by + bh / 2.0), 10.5, Color::WHITE, TextAlign::Center, VAlign::Center);
+                frame.fill(&Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, bh), 9.0.into()), pal.panel.scale_alpha(0.96));
+                frame.stroke(
+                    &Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, bh), 9.0.into()),
+                    Stroke { style: Style::Solid(lc.scale_alpha(0.85)), width: 1.0, ..Default::default() },
+                );
+                fill_text(frame, txt, Point::new(bx + bw / 2.0, by + bh / 2.0), 10.5, pal.text, TextAlign::Center, VAlign::Center);
             }
         }
-    }
 
-    fn draw_dynamic(&self, frame: &mut canvas::Frame, state: &CurveState, w: f32, h: f32) {
-        let pl = Plot::new(w, h);
-        let pal = self.pal;
 
         // 选中 / 悬停 / 拖拽节点高亮
         if let Some(idx) = state.drag.or(state.hover_node) {
@@ -379,12 +387,12 @@ impl CurveEditor {
                     let bw = text_w(&txt, 11.0) + 16.0;
                     let bx = (p.x - bw / 2.0).clamp(pl.l, w - bw - 4.0);
                     let by = if p.y - 36.0 > 2.0 { p.y - 36.0 } else { p.y + 14.0 };
-                    frame.fill(&Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, 22.0), 6.0.into()), Color::from_rgba8(0x0b, 0x0e, 0x1a, 0.96));
+                    frame.fill(&Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, 22.0), 6.0.into()), pal.panel.scale_alpha(0.97));
                     frame.stroke(
                         &Path::rounded_rectangle(Point::new(bx, by), Size::new(bw, 22.0), 6.0.into()),
                         Stroke { style: Style::Solid(self.color), width: 1.0, ..Default::default() },
                     );
-                    fill_text(frame, txt, Point::new(bx + bw / 2.0, by + 11.0), 11.0, Color::WHITE, TextAlign::Center, VAlign::Center);
+                    fill_text(frame, txt, Point::new(bx + bw / 2.0, by + 11.0), 11.0, pal.text, TextAlign::Center, VAlign::Center);
                 }
             }
         }
@@ -409,42 +417,55 @@ impl CurveEditor {
                     dot(frame, Point::new(x, pl.y(lv)), self.overlay_color, 3.6);
                 }
 
-                // tooltip 背景固定深色：浅色主题下深橙文字在深色浮层里对比不足，按底色提亮一档
-                let tip_learn = if self.pal.dark { self.overlay_color } else { mix(self.overlay_color, Color::WHITE, 0.40) };
+                // tooltip 跟随主题：浅色白底深字、深色深底浅字；学习曲线橙色按底色微调保证对比度
+                let tip_bg = pal.panel.scale_alpha(0.97);
+                let tip_border = if pal.dark {
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.16)
+                } else {
+                    Color::from_rgba(0.06, 0.09, 0.16, 0.12)
+                };
+                let tip_shadow = Color::from_rgba(0.0, 0.0, 0.0, if pal.dark { 0.35 } else { 0.08 });
+                let tip_learn = if pal.dark {
+                    mix(self.overlay_color, Color::WHITE, 0.30)
+                } else {
+                    mix(self.overlay_color, pal.text, 0.35)
+                };
+                let base_c = if pal.dark { Color::from_rgb8(0xd8, 0xde, 0xea) } else { pal.text };
                 // tooltip
                 let mut rows: Vec<(String, String, Color)> = Vec::new();
                 if let Some(lv) = learned {
                     let delta = lv - base;
-                    rows.push(("基础曲线".into(), format!("{base:.0} RPM"), Color::from_rgb8(0xd8, 0xde, 0xea)));
+                    rows.push(("基础曲线".into(), format!("{base:.0} RPM"), base_c));
                     rows.push(("学习曲线".into(), format!("{lv:.0} RPM"), tip_learn));
                     if delta.abs() >= 1.0 {
-                        let dc = if delta > 0.0 { Color::from_rgb8(0xfb, 0x71, 0x85) } else { Color::from_rgb8(0x34, 0xd3, 0x99) };
+                        let dc = if delta > 0.0 { pal.danger } else { pal.ok };
                         rows.push(("学习修正".into(), format!("{delta:+.0} RPM"), dc));
                     }
                 } else {
-                    rows.push(("基础曲线".into(), format!("{base:.0} RPM"), Color::from_rgb8(0xd8, 0xde, 0xea)));
+                    rows.push(("基础曲线".into(), format!("{base:.0} RPM"), base_c));
                 }
                 let title = format!("温度 {}°C", t);
-                let mut bw = text_w(&title, 11.0) + 20.0;
+                let mut bw = text_w(&title, 11.0) + 24.0;
                 for (l, v, _) in &rows {
-                    bw = bw.max(text_w(l, 10.5) + text_w(v, 10.5) + 42.0);
+                    bw = bw.max(text_w(l, 10.5) + text_w(v, 10.5) + 44.0);
                 }
-                let bh = 24.0 + rows.len() as f32 * 17.0 + 8.0;
+                let bh = 26.0 + rows.len() as f32 * 18.0 + 8.0;
                 let tx = if cur.x + 14.0 + bw > w - 4.0 { cur.x - bw - 12.0 } else { cur.x + 14.0 };
                 let tx = tx.clamp(2.0, (w - bw - 2.0).max(2.0));
                 let ty = (cur.y - bh / 2.0).clamp(pl.t + 2.0, (pl.bottom() - bh - 2.0).max(pl.t + 2.0));
-                // 背景
-                frame.fill(&Path::rounded_rectangle(Point::new(tx, ty), Size::new(bw, bh), 7.0.into()), Color::from_rgba8(0x11, 0x13, 0x19, 0.96));
+                // 柔和投影 + 圆角卡片背景 + 细边框
+                frame.fill(&Path::rounded_rectangle(Point::new(tx, ty + 3.0), Size::new(bw, bh), 8.0.into()), tip_shadow);
+                frame.fill(&Path::rounded_rectangle(Point::new(tx, ty), Size::new(bw, bh), 8.0.into()), tip_bg);
                 frame.stroke(
-                    &Path::rounded_rectangle(Point::new(tx, ty), Size::new(bw, bh), 7.0.into()),
-                    Stroke { style: Style::Solid(Color::from_rgba(1.0, 1.0, 1.0, 0.14)), width: 1.0, ..Default::default() },
+                    &Path::rounded_rectangle(Point::new(tx, ty), Size::new(bw, bh), 8.0.into()),
+                    Stroke { style: Style::Solid(tip_border), width: 1.0, ..Default::default() },
                 );
-                fill_text(frame, title, Point::new(tx + 10.0, ty + 14.0), 11.0, Color::WHITE, TextAlign::Left, VAlign::Center);
-                let mut ry = ty + 30.0;
+                fill_text(frame, title, Point::new(tx + 12.0, ty + 14.0), 11.0, pal.text, TextAlign::Left, VAlign::Center);
+                let mut ry = ty + 32.0;
                 for (l, v, c) in &rows {
-                    fill_text(frame, l.clone(), Point::new(tx + 10.0, ry), 10.5, Color::from_rgba(1.0, 1.0, 1.0, 0.58), TextAlign::Left, VAlign::Center);
-                    fill_text(frame, v.clone(), Point::new(tx + bw - 10.0, ry), 10.5, *c, TextAlign::Right, VAlign::Center);
-                    ry += 17.0;
+                    fill_text(frame, l.as_str(), Point::new(tx + 12.0, ry), 10.5, pal.dim, TextAlign::Left, VAlign::Center);
+                    fill_text(frame, v.as_str(), Point::new(tx + bw - 12.0, ry), 10.5, *c, TextAlign::Right, VAlign::Center);
+                    ry += 18.0;
                 }
             }
         }
@@ -581,14 +602,7 @@ impl Program<Msg> for CurveEditor {
         if let Some((a, b)) = self.band {
             hh = hh.rotate_left(5) ^ a.to_bits() as u64 ^ (b.to_bits() as u64).rotate_left(17);
         }
-        if let Some(v) = self.vline {
-            hh = hh.rotate_left(3) ^ v.to_bits() as u64;
-        }
-        // 实时运行点画在静态层上：坐标变化必须让缓存失效（1 位标记区分 None 与 Some，避免与坐标哈希碰撞）
-        if let Some((lt, ls)) = self.live {
-            hh = hh.rotate_left(19) ^ lt.to_bits() as u64 ^ (ls.to_bits() as u64).rotate_left(29);
-        }
-        hh = hh.wrapping_mul(131) ^ u64::from(self.live.is_some());
+        // vline（当前温度竖线）已移至动态层，不进静态缓存哈希
         hh = hh.wrapping_mul(31) ^ u64::from(self.show_learned);
         // 选中节点画在静态层上：下标变化必须让缓存失效（+1 区分 None 与 Some(0)）
         hh = hh.rotate_left(13) ^ u64::from(self.selected.map(|i| i as u32 + 1).unwrap_or(0));

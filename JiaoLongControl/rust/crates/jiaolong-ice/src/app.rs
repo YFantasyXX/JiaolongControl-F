@@ -269,6 +269,7 @@ pub struct Snap {
     // Fans
     pub cpu_fan: i32,
     pub gpu_fan: i32,
+    pub cpu_fan_pct: i32,
 }
 
 fn pu(v: &Value, key: &str) -> u64 {
@@ -478,6 +479,7 @@ impl Snap {
             charge_paused: pb(&ct, "Paused"),
             cpu_fan: pi(&fans, "CpuRpm"),
             gpu_fan: pi(&fans, "GpuRpm"),
+            cpu_fan_pct: pi(&fans, "CpuPercent"),
         }
     }
 }
@@ -618,6 +620,7 @@ pub enum ConfirmKind {
     RestoreBackup,
     ClearAlertHistory,
     ResetAdaptive,
+    Uninstall,
 }
 
 #[derive(Debug, Clone)]
@@ -1082,6 +1085,10 @@ pub enum Msg {
     TrendWin(usize),
     TrendToggle(usize),
     TrendHover(Option<usize>),
+    /// 点击「保存场景」时才克隆配置，避免 Home 每帧 view 深克隆整份 cfg
+    SaveCfgNow,
+    /// 点击「启用/更新阈值」时才克隆配置，避免电池页每帧 view 深克隆整份 cfg
+    BatEnableNow { low: i32, high: i32, allow_initial: bool },
     TrendExport,
     /// 导出电池/供电历史（与 TrendExport 一样点击时才拼 CSV，避免每帧构建大字符串）
     BatHistExport,
@@ -2373,6 +2380,7 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                 app.store_extra(k, v);
             }
             app.apply_fetch(b.tick);
+            crate::host::trace(&format!("Boot applied cfg_loaded={} hidden={}", app.cfg_loaded, app.hidden));
         }
         Msg::TrendWin(m) => {
             app.trend_win = m.clamp(1, 30);
@@ -2451,12 +2459,25 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
         }
         Msg::Noop => {}
         Msg::HiddenProbe => {
-            if app.hidden && crate::host::main_window_visible() {
+            // 托盘/第二实例的显示请求优先处理：主线程此时已空闲，可在本线程安全 ShowWindow
+            if crate::host::apply_pending_show() {
+                app.hidden = false;
+            } else if app.hidden && crate::host::main_window_visible() {
                 app.hidden = false;
             }
         }
         Msg::Tick => {
             if app.hidden {
+                return Task::none();
+            }
+            // 窗口真实状态校准（主线程）：挂起的显示请求在此强制恢复并校验；
+            // 若窗口实际已被外部隐藏/最小化，立即转为托盘态，由 HiddenProbe 接管显示请求，避免状态与窗口脱节。
+            if crate::host::apply_pending_show() {
+                app.hidden = false;
+            }
+            if !crate::host::main_window_visible() {
+                crate::host::trace("tick: window not shown -> hidden mode");
+                app.hidden = true;
                 return Task::none();
             }
             app.tick_n = app.tick_n.wrapping_add(1);
@@ -2658,7 +2679,13 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                 });
             }
         }
-        Msg::WindowId(id) => app.win_id = id,
+        Msg::WindowId(id) => {
+            app.win_id = id;
+            crate::host::trace("window id received");
+            if crate::host::apply_pending_show() {
+                app.hidden = false;
+            }
+        }
         Msg::Key(ev) => {
             if let iced::keyboard::Event::KeyPressed { key, modifiers, .. } = ev {
                 if modifiers.control() {
@@ -2765,6 +2792,8 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             }
         }
         Msg::Minimize => {
+            // 用户主动最小化：丢弃尚未消费的显示请求，避免下次 Tick 把它立刻拉回来
+            crate::host::clear_pending_show();
             if let Some(id) = app.win_id {
                 return window::minimize(id, true);
             }
@@ -3585,6 +3614,26 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
             app.fc_refresh_drafts();
             app.toast(format!("已粘贴节点 {}°C · {} RPM", t, s), false);
         }
+        Msg::SaveCfgNow => {
+            if !app.cfg_loaded {
+                return Task::none();
+            }
+            app.cfg_dirty = false;
+            let state = app.rpc.clone();
+            let cfg = app.cfg.clone();
+            return act_task(state, Act::SaveCfg(cfg));
+        }
+        Msg::BatEnableNow { low, high, allow_initial } => {
+            if !app.cfg_loaded {
+                return Task::none();
+            }
+            let mut cfg = app.cfg.clone();
+            J::set(&mut cfg, "Battery.Low", json!(low));
+            J::set(&mut cfg, "Battery.High", json!(high));
+            app.cfg_dirty = false;
+            let state = app.rpc.clone();
+            return act_task(state, Act::BatEnable { cfg, low, high, allow_initial });
+        }
         Msg::BatDraft(high, v) => {
             if high {
                 app.bat_high = v.clamp(2, 100);
@@ -3816,6 +3865,16 @@ pub fn update(app: &mut App, msg: Msg) -> Task<Msg> {
                     ConfirmKind::ResetAdaptive => {
                         let state = app.rpc.clone();
                         return act_task(state, Act::Call { method: "AutoFan.ResetAdaptive", params: json!({}) });
+                    }
+                    ConfirmKind::Uninstall => {
+                        match crate::host::launch_uninstaller() {
+                            Ok(()) => {
+                                // 卸载器已独立启动：退出流程（含 AutoFan join/硬件写）放后台线程，避免 UI 线程阻塞被判未响应
+                                std::thread::spawn(|| crate::host::exit_app());
+                            }
+                            Err(e) => app.toast(e, true),
+                        }
+                        return Task::none();
                     }
                 },
             }

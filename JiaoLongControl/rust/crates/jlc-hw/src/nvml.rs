@@ -212,14 +212,55 @@ impl Nvml {
         Ok(v)
     }
 
-    /// 显卡风扇实际转速 (RPM)。较新驱动导出 `nvmlDeviceGetFanSpeedRPM`，旧驱动可能不支持。
+    /// 显卡风扇目标转速 (RPM)。R565+ `nvmlDeviceGetFanSpeedRPM` 入参为 `nvmlFanSpeedInfo_t`
+    /// （`version | fan | speed` 三个 u32，版本号 = size | (1<<24)），旧驱动可能不支持。
     pub fn fan_rpm(&self, index: u32) -> Result<u32, String> {
+        #[repr(C)]
+        struct NvmlFanSpeedInfo {
+            version: u32,
+            fan: u32,
+            speed: u32,
+        }
+        const _: [(); 12] = [(); std::mem::size_of::<NvmlFanSpeedInfo>()];
+        let dev = self.device(index)?;
+        let f: unsafe extern "system" fn(*mut c_void, *mut NvmlFanSpeedInfo) -> i32 =
+            unsafe { self.sym("nvmlDeviceGetFanSpeedRPM")? };
+        let mut info = NvmlFanSpeedInfo { version: 12 | (1u32 << 24), fan: 0, speed: 0 };
+        let rc = unsafe { f(dev, &mut info) };
+        self.check(rc, "nvmlDeviceGetFanSpeedRPM")?;
+        Ok(info.speed)
+    }
+
+    /// `nvmlDeviceGetFanSpeed_v2`：指定风扇的转速百分比（%）。
+    pub fn fan_speed_v2(&self, index: u32, fan: u32) -> Result<u32, String> {
+        let dev = self.device(index)?;
+        let f: unsafe extern "system" fn(*mut c_void, u32, *mut u32) -> i32 =
+            unsafe { self.sym("nvmlDeviceGetFanSpeed_v2")? };
+        let mut v = 0u32;
+        let rc = unsafe { f(dev, fan, &mut v) };
+        self.check(rc, "nvmlDeviceGetFanSpeed_v2")?;
+        Ok(v)
+    }
+
+    /// `nvmlDeviceGetTargetFanSpeed`：指定风扇的目标转速百分比（%）。
+    pub fn target_fan_speed(&self, index: u32, fan: u32) -> Result<u32, String> {
+        let dev = self.device(index)?;
+        let f: unsafe extern "system" fn(*mut c_void, u32, *mut u32) -> i32 =
+            unsafe { self.sym("nvmlDeviceGetTargetFanSpeed")? };
+        let mut v = 0u32;
+        let rc = unsafe { f(dev, fan, &mut v) };
+        self.check(rc, "nvmlDeviceGetTargetFanSpeed")?;
+        Ok(v)
+    }
+
+    /// `nvmlDeviceGetNumFans`：设备风扇数量。
+    pub fn num_fans(&self, index: u32) -> Result<u32, String> {
         let dev = self.device(index)?;
         let f: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
-            unsafe { self.sym("nvmlDeviceGetFanSpeedRPM")? };
+            unsafe { self.sym("nvmlDeviceGetNumFans")? };
         let mut v = 0u32;
         let rc = unsafe { f(dev, &mut v) };
-        self.check(rc, "nvmlDeviceGetFanSpeedRPM")?;
+        self.check(rc, "nvmlDeviceGetNumFans")?;
         Ok(v)
     }
 
@@ -437,8 +478,16 @@ pub fn read_gpu(index: u32) -> Result<GpuRead, String> {
     g.temperature = n.temperature(index).map(|v| v as i32).unwrap_or(-1);
     g.power_w = n.power_usage_w(index).unwrap_or(0.0);
     g.power_limit_w = n.power_limit_w(index).unwrap_or(0.0);
-    g.fan_percent = n.fan_percent(index).map(|v| v as i32).unwrap_or(-1);
-    g.fan_rpm = n.fan_rpm(index).unwrap_or(0);
+    let has_nvml_fan = n.num_fans(index).unwrap_or(0) > 0;
+    g.fan_percent = if has_nvml_fan {
+        n.fan_percent(index)
+            .or_else(|_| n.fan_speed_v2(index, 0))
+            .map(|v| v as i32)
+            .unwrap_or(-1)
+    } else {
+        -1
+    };
+    g.fan_rpm = if has_nvml_fan { n.fan_rpm(index).unwrap_or(0) } else { 0 };
     g.pstate = n.performance_state(index).unwrap_or(-1);
     g.throttle = n.throttle_reasons(index).unwrap_or_default();
     if let Ok((gen, width)) = n.pcie_link(index) {

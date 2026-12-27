@@ -10,6 +10,7 @@ fn usage() {
          \x20 jlcctl snapshot                      输出完整传感器快照 (JSON)\n\
          \x20 jlcctl vrm                           读取 VRM 供电温度 (SMU PMTable)\n\
          \x20 jlcctl ec                            读取 EC TSR6..TSR9 温度\n\
+         \x20 jlcctl gpu-fan                         诊断 NVML/NVAPI 风扇占空比接口可用性\n\
          \x20 jlcctl ec-scan                        只读扫描 EC 0x8410..0x841F（含宽范围非零扫描）与未接 EC 方法 (诊断)\n\
          \x20 jlcctl lock-gpu <min> <max>          锁 GPU 核心频率范围 (NVML)\n\
          \x20 jlcctl reset-gpu                     解除 GPU 核心频率锁定\n\
@@ -91,11 +92,20 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Err(err) => return Err(err),
         },
+        "gpu-fan" => {
+            print!("{}", jlc_hw::nvcurve::gpu_fan_diag());
+        }
         "ec-scan" => {
             println!("== EC RAM 0x8410..0x841F（只读扫描）==");
             let mut ec_err = String::new();
             match ec::global() {
                 Ok(e) => {
+                    match e.memory_window() {
+                        Some((base, len, ec_base)) => println!(
+                            "读取通道: ACPI EC 内存直读 0x{base:08X}（映射 EC 0x{ec_base:04X} 起 {len} 字节，其余地址走 KBC 端口）"
+                        ),
+                        None => println!("读取通道: KBC 端口（未发现/未映射 ACPI EC 内存窗口）"),
+                    }
                     for (addr, val) in e.scan_temps_block() {
                         let role = match addr {
                             0x8410..=0x8413 => format!("固件版本字节 {}", addr - 0x8410 + 1),
@@ -137,6 +147,18 @@ fn run(args: &[String]) -> Result<(), String> {
             match firmware::get_system_per_mode() {
                 Ok(v) => println!("  SystemPerMode(8)     = {v}"),
                 Err(e) => println!("  SystemPerMode(8)     = 失败: {e}"),
+            }
+            if let Ok(e) = ec::global() {
+                match e.power_limits() {
+                    Some((c, f, t)) => println!(
+                        "  CSPL/FPPT/CTCL      = {c}W / {f}W / {t}℃（持续/短时功耗上限与临界温度）"
+                    ),
+                    None => println!("  CSPL/FPPT/CTCL      = 读取失败"),
+                }
+                match e.fan_rpms() {
+                    Some((c, g)) => println!("  F1/F2 RPM (0x849B)  = {c} / {g} RPM"),
+                    None => println!("  F1/F2 RPM (0x849B)  = 读取失败"),
+                }
             }
             if ec_err.is_empty() {
                 if let Ok(e) = ec::global() {

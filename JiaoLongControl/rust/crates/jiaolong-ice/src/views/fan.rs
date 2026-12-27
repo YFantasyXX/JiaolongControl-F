@@ -106,7 +106,7 @@ fn live_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
                 Space::new().width(Length::Fill),
                 metric(pal, "GPU 风扇", rpm_s(s.gpu_fan), "RPM"),
                 Space::new().width(Length::Fill),
-                metric(pal, "GPU 占空比", format!("{}", s.gpu_fan_pct), "%"),
+                metric(pal, "GPU 风扇占比", pct_s(s.gpu_fan_pct), "%"),
                 Space::new().width(Length::Fill),
                 metric(pal, "CPU 温度", temp_s(s.cpu_temp), "°C"),
             ],

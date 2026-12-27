@@ -98,7 +98,6 @@ fn gpu_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
             metric(pal, "功耗", format!("{:.1}", s.gpu_power), "W"),
             metric(pal, "使用率", format!("{:.0}", s.gpu_util), "%"),
             metric(pal, "显存", format!("{:.0}/{:.0}", s.gpu_mem_used, s.gpu_mem_total_mb), "MiB"),
-            metric(pal, "风扇", pct_s(s.gpu_fan_pct), "%"),
         ],
     )
 }
@@ -133,6 +132,29 @@ fn perf_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     )
 }
 
+/// 风扇卡片转速块：上方 RPM、下方紧跟该风扇占比（原厂 RPM/60 口径，EC 读数不可用时 `--`）。
+fn fan_stat<'a>(pal: Pal, label: &'a str, rpm: i32, pct: i32) -> El<'a> {
+    let pct_txt = pct_s(pct);
+    column![
+        text(label).size(11).color(pal.dim),
+        row![
+            text(rpm_s(rpm)).size(22).color(pal.text).font(fnt(iced::font::Weight::Semibold)),
+            text("RPM").size(11).color(pal.dim),
+        ]
+        .align_y(Alignment::End)
+        .spacing(3),
+        row![
+            text("占比").size(11).color(pal.dim),
+            text(pct_txt).size(15).color(pal.text).font(fnt(iced::font::Weight::Semibold)),
+            text("%").size(11).color(pal.dim),
+        ]
+        .align_y(Alignment::End)
+        .spacing(4),
+    ]
+    .spacing(4)
+    .into()
+}
+
 fn fan_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
     let (tag, color) = if app.fan_locked {
         ("手动锁定", pal.warn)
@@ -150,9 +172,9 @@ fn fan_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
                 badge(pal, tag, color),
             ],
             row![
-                metric(pal, "CPU 风扇", rpm_s(app.snap.cpu_fan), "RPM"),
+                fan_stat(pal, "CPU 风扇", app.snap.cpu_fan, app.snap.cpu_fan_pct),
                 Space::new().width(Length::Fill),
-                metric(pal, "GPU 风扇", rpm_s(app.snap.gpu_fan), "RPM"),
+                fan_stat(pal, "GPU 风扇", app.snap.gpu_fan, app.snap.gpu_fan_pct),
                 Space::new().width(Length::Fill),
                 btn(
                     pal,
@@ -160,7 +182,7 @@ fn fan_card<'a>(app: &'a App, pal: Pal) -> El<'a> {
                     Msg::Act(Act::FanAuto(!app.auto_fan)),
                 ),
             ]
-            .align_y(Alignment::End)
+            .align_y(Alignment::Center)
             .width(Length::Fill),
         ]
         .spacing(12)
@@ -368,7 +390,7 @@ fn scene_manage<'a>(app: &'a App, pal: Pal) -> El<'a> {
         Space::new().width(Length::Fill),
         btn(pal, "新增场景", Msg::ModalOpen(crate::app::Modal::Text(TextPurpose::SceneNew))),
         Space::new().width(8),
-        btn_ok(pal, "保存场景", Msg::Act(Act::SaveCfg(app.cfg.clone()))),
+        btn_ok(pal, "保存场景", Msg::SaveCfgNow),
     ]
     .align_y(Alignment::Center)
     .into()];

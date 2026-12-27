@@ -685,8 +685,14 @@ impl Program<Msg> for TrendChart {
         for s in &self.series {
             hh = hash_color(hh, s.color);
             hh = fnv(hh, s.axis as u64);
-            for &v in self.window(s) {
-                hh = fnv(hh, fbits(v));
+            // 序列是只追加（环形裁剪）的共享缓冲：用指针身份 + 长度 + 首尾值即可唯一
+            // 判定本轮数据是否变化，避免每帧把 6×1800 个 f32 逐位哈希。
+            hh = fnv(hh, s.data.as_ptr() as usize as u64);
+            hh = fnv(hh, s.data.len() as u64);
+            let sl = self.window(s);
+            if let (Some(&first), Some(&last)) = (sl.first(), sl.last()) {
+                hh = fnv(hh, fbits(first));
+                hh = fnv(hh, fbits(last));
             }
         }
         hh = fnv(hh, self.start as u64);

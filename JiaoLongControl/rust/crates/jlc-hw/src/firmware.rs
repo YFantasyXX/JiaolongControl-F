@@ -102,6 +102,15 @@ pub fn get_fan_speeds() -> Result<FanSpeeds, String> {
         }
     }
     let res = (|| -> Result<FanSpeeds, String> {
+        // 优先：ACPI EC 内存窗口直读 EC RAM 0x849B..0x849E（F1HI/F1LO/F2HI/F2LO），零 WMI 调用
+        if let Ok(ec) = crate::ec::global() {
+            if ec.memory_window().is_some() {
+                if let Some((cpu_rpm, gpu_rpm)) = ec.fan_rpms() {
+                    return Ok(FanSpeeds { cpu_rpm, gpu_rpm });
+                }
+            }
+        }
+        // 兜底：EC 方法 CPUGPUFanSpeed（WMI）
         let out = get_bytes(METHOD_FAN_SPEED, &[])?;
         if out.len() < 8 {
             return Err(format!("CPUGPUFanSpeed 返回长度不足 ({} 字节)", out.len()));
@@ -182,20 +191,45 @@ pub fn set_max_fan_switch(on: bool) -> Result<(), String> {
 
 // ===== 小控制器（对齐 C# PerformanceMode / GpuController / KeyboardController / LogoLightController） =====
 
+static PER_MODE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, u8)>>> =
+    std::sync::OnceLock::new();
+static GPU_MODE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, u8)>>> =
+    std::sync::OnceLock::new();
+
+/// 带 3 秒 TTL 的只读 WMI 字节缓存（UI 每 2 秒轮询，避免重复 ExecMethod）；写入后立即失效。
+fn cached_wmi_byte(
+    cache: &std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, u8)>>>,
+    method: u8,
+) -> Result<u8, String> {
+    let lock = cache.get_or_init(|| std::sync::Mutex::new(None));
+    if let Some((at, v)) = *lock.lock().unwrap_or_else(|e| e.into_inner()) {
+        if at.elapsed() < std::time::Duration::from_secs(3) {
+            return Ok(v);
+        }
+    }
+    let v = get_byte(method)?;
+    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), v));
+    Ok(v)
+}
+
 pub fn get_system_per_mode() -> Result<u8, String> {
-    get_byte(METHOD_SYSTEM_PER_MODE)
+    cached_wmi_byte(&PER_MODE_CACHE, METHOD_SYSTEM_PER_MODE)
 }
 
 pub fn set_system_per_mode(mode: u8) -> Result<(), String> {
-    set_byte(METHOD_SYSTEM_PER_MODE, mode)
+    set_byte(METHOD_SYSTEM_PER_MODE, mode)?;
+    *PER_MODE_CACHE.get_or_init(|| std::sync::Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(())
 }
 
 pub fn get_gpu_mode() -> Result<u8, String> {
-    get_byte(METHOD_GPU_MODE)
+    cached_wmi_byte(&GPU_MODE_CACHE, METHOD_GPU_MODE)
 }
 
 pub fn set_gpu_mode(mode: u8) -> Result<(), String> {
-    set_byte(METHOD_GPU_MODE, mode)
+    set_byte(METHOD_GPU_MODE, mode)?;
+    *GPU_MODE_CACHE.get_or_init(|| std::sync::Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(())
 }
 
 /// RGB 键盘颜色（MethodName.RGBKeyboardColor，读 OutData[4..7]）。

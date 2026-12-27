@@ -99,7 +99,10 @@ pub struct Inner {
     cfg: Arc<config::Config>,
     autofan: Arc<autofan::AutoFan>,
     battery: Arc<battery::BatteryModule>,
-    thrm: thrm::ThrmState,
+    /// THRM 状态独立加锁：管道 I/O 可能因 THRM Core 无响应而阻塞数秒，绝不能持有主状态锁执行
+    thrm: Arc<Mutex<thrm::ThrmState>>,
+    /// 最近一次 THRM 状态 JSON 快照：供 UI 轮询无阻塞读取（不等待后台管道 I/O）
+    thrm_view: Arc<RwLock<Value>>,
     kb_gradient: Arc<extras::KeyboardGradient>,
     telemetry: VecDeque<TelemetrySample>,
     readings: Vec<AlertReading>,
@@ -118,6 +121,28 @@ fn rstate(state: &State) -> std::sync::RwLockReadGuard<'_, Inner> {
 
 fn wstate(state: &State) -> std::sync::RwLockWriteGuard<'_, Inner> {
     state.write().unwrap_or_else(|e| e.into_inner())
+}
+
+fn thrm_arc(state: &State) -> Arc<Mutex<thrm::ThrmState>> {
+    rstate(state).thrm.clone()
+}
+
+/// 用 THRM 模块最新状态刷新无阻塞视图快照（先取 cfg 再锁 THRM，绝不反向持锁）
+fn refresh_thrm_view(state: &State) {
+    let cfg = rstate(state).cfg.clone();
+    let th = thrm_arc(state);
+    let v = {
+        let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+        t.get_state(&cfg)
+    };
+    let view_lock = rstate(state).thrm_view.clone();
+    let mut view = view_lock.write().unwrap_or_else(|e| e.into_inner());
+    *view = v;
+}
+
+/// 读取无阻塞 THRM 视图快照（克隆一次小 JSON）
+fn thrm_view_json(state: &State) -> Value {
+    rstate(state).thrm_view.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn alert_history_path() -> std::path::PathBuf {
@@ -171,11 +196,13 @@ impl Inner {
             let _ = thrm_state.set_enabled(true, &mut cfg);
             let _ = config::save_to(&config::config_path(), &cfg);
         }
+        let thrm_view0 = thrm_state.get_state(&cfg);
         Self {
             cfg: Arc::new(cfg),
             autofan: Arc::new(autofan::AutoFan::new()),
             battery: Arc::new(battery::BatteryModule::new()),
-            thrm: thrm_state,
+            thrm: Arc::new(Mutex::new(thrm_state)),
+            thrm_view: Arc::new(RwLock::new(thrm_view0)),
             kb_gradient: Arc::new(extras::KeyboardGradient::new()),
             telemetry: VecDeque::new(),
             readings: Vec::new(),
@@ -1659,8 +1686,9 @@ fn dispatch_with_origin(
                 (g.cfg.clone(), g.autofan.clone())
             };
             let thrm_data = {
-                let mut g = wstate(state);
-                g.thrm.get_state(&cfg)
+                let th = rstate(state).thrm.clone();
+                let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.get_state(&cfg)
             };
             let full_once = {
                 let b = rstate(state).battery.clone();
@@ -1765,6 +1793,13 @@ fn dispatch_with_origin(
             let auto_err = af.last_error_text();
             let auto_running = af.is_running();
             let cfg = rstate(state).cfg.clone();
+            let limits = ec::global().ok().and_then(|e| e.power_limits());
+            let limits_desc = match limits {
+                Some((c, f, t)) => format!(
+                    "CSPL 持续功耗上限 {c} W / FPPT 短时功耗上限 {f} W / CTCL 临界温度 {t} ℃（EC 0x84F6–0x84F8）"
+                ),
+                None => "读取失败（EC 未就绪）".to_string(),
+            };
             let checks = vec![
                 json!({ "Name": "程序版本", "Ok": true, "Detail": format!("v{} (Rust 核心)", config_version(&cfg)) }),
                 json!({ "Name": "管理员权限", "Ok": admin, "Detail": if admin { "已以管理员身份运行" } else { "未提权，风扇写入可能不可用" } }),
@@ -1772,6 +1807,7 @@ fn dispatch_with_origin(
                 json!({ "Name": "CPU 温度传感器", "Ok": cpu_ok, "Detail": if cpu_ok { format!("CPU 温度读数: {}℃", snap.cpu.temperature) } else { "CPU 温度读取失败或为 0".into() } }),
                 json!({ "Name": "GPU 温度传感器", "Ok": gpu_ok, "Detail": if gpu_ok { format!("GPU 温度读数: {:.0}℃", snap.gpu.temperature) } else { "GPU 温度读取失败（无 NVIDIA 显卡或驱动未就绪）".into() } }),
                 json!({ "Name": "风扇转速读取", "Ok": fan_ok, "Detail": if fan_ok { format!("CPU {} RPM / GPU {} RPM", snap.fans.cpu_rpm, snap.fans.gpu_rpm) } else { "风扇转速读取失败".into() } }),
+                json!({ "Name": "EC 功耗/温度上限", "Ok": limits.is_some(), "Detail": limits_desc }),
                 json!({ "Name": "PawnIO 运行时", "Ok": pawnio, "Detail": if pawnio { "已安装（Ryzen SMU 功能可用）" } else { "未安装（仅 Ryzen SMU 降压页面受影响）" } }),
                 json!({ "Name": "配置目录可写", "Ok": cfg_writable, "Detail": config::config_path().to_string_lossy() }),
                 json!({ "Name": "最近控制异常", "Ok": auto_err.is_empty(), "Detail": if auto_err.is_empty() { "无".to_string() } else { format!("{auto_err} ({})", af.last_error_utc()) } }),
@@ -1847,6 +1883,7 @@ fn dispatch_with_origin(
             let kb_status = firmware::get_keyboard_status();
             let per_mode = firmware::get_system_per_mode();
             let fan_speeds = firmware::get_fan_speeds();
+            let limits = ec::global().ok().and_then(|e| e.power_limits());
             let (tsr6, tsr7, tsr8, tsr9) = ec::global().map(|e| e.tsr_temps()).unwrap_or((-1, -1, -1, -1));
             let (tsr2, tsr3, tsr4, tsr5) = ec::global().map(|e| e.tsr_aux_temps()).unwrap_or((-1, -1, -1, -1));
             ok(
@@ -1873,6 +1910,9 @@ fn dispatch_with_origin(
                     "Tsr9": tsr9,
                     "FanCpuRpm": fan_speeds.as_ref().map(|f| f.cpu_rpm).unwrap_or(0),
                     "FanGpuRpm": fan_speeds.as_ref().map(|f| f.gpu_rpm).unwrap_or(0),
+                    "PowerLimitCspl": limits.map(|l| l.0),
+                    "PowerLimitFppt": limits.map(|l| l.1),
+                    "PowerLimitCtcl": limits.map(|l| l.2),
                     "FanError": fan_speeds.as_ref().err().cloned().unwrap_or_default(),
                 }),
             )
@@ -2033,54 +2073,106 @@ fn dispatch_with_origin(
             ok(&format!("{name} 设置成功"), Value::Null)
         }
         // ===== THRM 外设联动 =====
+        // 注意：所有 THRM 管道 I/O 都在独立的 THRM 锁内执行，绝不持有主状态读写锁，
+        // 否则 THRM Core 无响应时（连接/读取超时数秒）会卡死 GetConfig/Sensor 等所有 UI 轮询，
+        // 导致启动阶段界面停在加载页甚至被 Windows 判定未响应。
         "ThrmLink.Start" => {
-            let msg = wstate(state).thrm.start();
+            let th = thrm_arc(state);
+            let msg = {
+                let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.start()
+            };
+            refresh_thrm_view(state);
             ok(msg, Value::Null)
         }
         "ThrmLink.Stop" => {
-            let msg = wstate(state).thrm.stop();
+            let th = thrm_arc(state);
+            let msg = {
+                let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.stop()
+            };
+            refresh_thrm_view(state);
             ok(msg, Value::Null)
         }
         "ThrmLink.IsRunning" => {
-            let running = rstate(state).thrm.is_running();
+            let running = thrm_view_json(state).get("Running").and_then(Value::as_bool).unwrap_or(false);
             ok(
                 if running { "运行中" } else { "已停止" },
                 json!(running),
             )
         }
         "ThrmLink.GetState" => {
-            let cfg = rstate(state).cfg.clone();
-            let data = wstate(state).thrm.get_state(&cfg);
+            let data = thrm_view_json(state);
             ok("获取成功", data)
         }
         "ThrmLink.TestConnection" => {
-            let (msg, data) = rstate(state).thrm.test_connection()?;
+            let th = thrm_arc(state);
+            let (msg, data) = {
+                let t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.test_connection()?
+            };
             ok(&msg, data)
         }
         "ThrmLink.DetectDevice" => {
-            let mut g = wstate(state);
-            let data = g.thrm.detect_device();
+            let th = thrm_arc(state);
+            let data = match th.try_lock() {
+                Ok(mut t) => {
+                    let d = t.detect_device();
+                    drop(t);
+                    refresh_thrm_view(state);
+                    d
+                }
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().detect_device(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    // 后台正在做 THRM 管道轮询（可能耗时数秒）：直接返回最近一次状态，绝不阻塞 UI 轮询
+                    let v = thrm_view_json(state);
+                    json!({
+                        "Present": v.get("DevicePresent").and_then(Value::as_bool).unwrap_or(false),
+                        "DeviceName": v.get("DeviceName").and_then(Value::as_str).unwrap_or(""),
+                    })
+                }
+            };
             let present = data.get("Present").and_then(|v| v.as_bool()).unwrap_or(false);
             ok(if present { "已检测到 THRM Core" } else { "未检测到 THRM Core" }, data)
         }
         "ThrmLink.GetFanRpm" => {
-            let b = { rstate(state).battery.clone() };
-            let _ = b;
-            let mut g = wstate(state);
-            let (present, msg, data) = g.thrm.get_fan_rpm();
+            let th = thrm_arc(state);
+            let (present, msg, data) = match th.try_lock() {
+                Ok(mut t) => {
+                    let r = t.get_fan_rpm();
+                    drop(t);
+                    refresh_thrm_view(state);
+                    r
+                }
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().get_fan_rpm(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    let v = thrm_view_json(state);
+                    let present = v.get("DevicePresent").and_then(Value::as_bool).unwrap_or(false);
+                    (
+                        present,
+                        if present { "成功".to_string() } else { "未检测到 THRM Core".to_string() },
+                        json!({
+                            "Rpm": v.get("FanRpm").and_then(Value::as_i64).unwrap_or(0),
+                            "DeviceName": v.get("DeviceName").and_then(Value::as_str).unwrap_or(""),
+                        }),
+                    )
+                }
+            };
             if present { ok(&msg, data) } else { ok("未检测到 THRM Core", data) }
         }
         "ThrmLink.SetEnabled" => {
             let enabled = param_bool(params, &["enabled", "Enabled"]).ok_or("缺少参数 enabled")?;
             let mut cfg = (*{ rstate(state).cfg.clone() }).clone();
+            let th = thrm_arc(state);
             let res = {
-                let mut g = wstate(state);
-                g.thrm.set_enabled(enabled, &mut cfg)
+                let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.set_enabled(enabled, &mut cfg)
             };
             match res {
                 Ok(msg) => {
                     let _ = save_cfg(&cfg);
                     let _ = apply_new_config(state, cfg, false);
+                    refresh_thrm_view(state);
                     ok(&msg, Value::Null)
                 }
                 Err(e) => Err(e),
@@ -2088,14 +2180,16 @@ fn dispatch_with_origin(
         }
         "ThrmLink.PushToThrm" => {
             let mut cfg = (*{ rstate(state).cfg.clone() }).clone();
+            let th = thrm_arc(state);
             let res = {
-                let mut g = wstate(state);
-                g.thrm.push_to_thrm(&mut cfg)
+                let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.push_to_thrm(&mut cfg)
             };
             match res {
                 Ok(msg) => {
                     let _ = save_cfg(&cfg);
                     let _ = apply_new_config(state, cfg, false);
+                    refresh_thrm_view(state);
                     ok(&msg, Value::Null)
                 }
                 Err(e) => Err(e),
@@ -2103,9 +2197,10 @@ fn dispatch_with_origin(
         }
         "ThrmLink.PullFromThrm" => {
             let mut cfg = (*{ rstate(state).cfg.clone() }).clone();
+            let th = thrm_arc(state);
             let res = {
-                let mut g = wstate(state);
-                g.thrm.pull_from_thrm(&mut cfg)
+                let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.pull_from_thrm(&mut cfg)
             };
             match res {
                 Ok((msg, changed)) => {
@@ -2113,6 +2208,7 @@ fn dispatch_with_origin(
                         let _ = save_cfg(&cfg);
                         let _ = apply_new_config(state, cfg, false);
                     }
+                    refresh_thrm_view(state);
                     ok(&msg, Value::Null)
                 }
                 Err(e) => Err(e),
@@ -2600,19 +2696,30 @@ fn background_loop(state: State) {
         }
 
         // THRM 双向联动轮询（按配置 PollIntervalMs 节流）
+        // 只持有独立的 THRM 锁做管道 I/O（最坏数秒），不阻塞配置/快照/UI 任何主状态读写。
+        // 未运行时 tick 必为空转：先判运行态，省掉每秒整份配置深拷贝与视图重算。
         {
-            let auto_running = {
-                let af = rstate(&state).autofan.clone();
-                af.is_running()
+            let running = {
+                let th = thrm_arc(&state);
+                let t = th.lock().unwrap_or_else(|e| e.into_inner());
+                t.is_running()
             };
-            let mut work = (*{ rstate(&state).cfg.clone() }).clone();
-            let changed = {
-                let mut g = wstate(&state);
-                g.thrm.tick(&mut work, auto_running)
-            };
-            if changed {
-                let _ = save_cfg(&work);
-                let _ = apply_new_config(&state, work, false);
+            if running {
+                let auto_running = {
+                    let af = rstate(&state).autofan.clone();
+                    af.is_running()
+                };
+                let mut work = (*rstate(&state).cfg).clone();
+                let th = thrm_arc(&state);
+                let changed = {
+                    let mut t = th.lock().unwrap_or_else(|e| e.into_inner());
+                    t.tick(&mut work, auto_running)
+                };
+                if changed {
+                    let _ = save_cfg(&work);
+                    let _ = apply_new_config(&state, work, false);
+                }
+                refresh_thrm_view(&state);
             }
         }
 
